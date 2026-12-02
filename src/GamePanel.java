@@ -1,7 +1,9 @@
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
@@ -450,9 +452,31 @@ public class GamePanel extends JPanel {
             en.draw(g);
         }
 
-        // Hero
-        g.setColor(Color.BLUE);
+        // Hero: staff first, so the body draws on top of it
+        Graphics2D g2 = (Graphics2D) g;
+        double faceLen = Math.hypot(faceX, faceY);
+        int cx = x + size / 2;
+        int cy = y + size / 2;
+        int staffX = (int) (cx + faceX / faceLen * 34);
+        int staffY = (int) (cy + faceY / faceLen * 34);
+
+        g2.setColor(new Color(139, 90, 43));
+        g2.setStroke(new BasicStroke(5));
+        g2.drawLine(cx, cy, staffX, staffY);
+        g2.setStroke(new BasicStroke(1));
+
+        // Body
+        g.setColor(new Color(240, 180, 40));
         g.fillOval(x, y, size, size);
+        g.setColor(Color.ORANGE);
+        g.drawOval(x, y, size, size);
+
+        // Face
+        g.setColor(new Color(255, 220, 170));
+        g.fillOval(x + 8, y + 10, 24, 22);
+        g.setColor(Color.BLACK);
+        g.fillOval(x + 14, y + 17, 4, 4);
+        g.fillOval(x + 22, y + 17, 4, 4);
 
         // Clones (light blue with an orange outline)
         for (Clone c : clones) {
