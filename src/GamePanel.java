@@ -15,15 +15,19 @@ public class GamePanel extends JPanel {
     private final int size = 40;
     private final int speed = 4;
     private boolean up, down, left, right;
-    private int faceX = 1;  // direction the hero is facing
+    private int faceX = 1;
     private int faceY = 0;
 
     // Attack
     private final ArrayList<Projectile> bullets = new ArrayList<>();
     private long lastAttack = 0;
     private final long attackCooldown = 400; // milliseconds
+    private final int attackDamage = 20;
 
-    // A projectile is a small moving object
+    // Enemy
+    private Enemy enemy = new Enemy(600, 200, 100);
+    private int kills = 0;
+
     private static class Projectile {
         double x, y, dx, dy;
 
@@ -78,7 +82,7 @@ public class GamePanel extends JPanel {
     private void attack() {
         long now = System.currentTimeMillis();
         if (now - lastAttack < attackCooldown) {
-            return; // still on cooldown
+            return;
         }
         lastAttack = now;
 
@@ -100,7 +104,6 @@ public class GamePanel extends JPanel {
         x += dx * speed;
         y += dy * speed;
 
-        // Keep the hero inside the map
         x = Math.max(0, Math.min(x, getWidth() - size));
         y = Math.max(0, Math.min(y, getHeight() - size));
 
@@ -110,13 +113,30 @@ public class GamePanel extends JPanel {
             b.y += b.dy;
         }
 
-        // Remove projectiles that left the map
-        bullets.removeIf(b -> b.x < 0 || b.x > getWidth() || b.y < 0 || b.y > getHeight());
+        // Remove projectiles that hit the enemy or left the map
+        bullets.removeIf(b -> {
+            if (enemy.isHit(b.x, b.y)) {
+                enemy.takeDamage(attackDamage);
+                return true;
+            }
+            return b.x < 0 || b.x > getWidth() || b.y < 0 || b.y > getHeight();
+        });
+
+        // Enemy died: count the kill and spawn a new one
+        if (!enemy.isAlive()) {
+            kills++;
+            int newX = 300 + (int) (Math.random() * 400);
+            int newY = 20 + (int) (Math.random() * (getHeight() - 100));
+            enemy = new Enemy(newX, newY, 100);
+        }
     }
 
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
+
+        // Enemy
+        enemy.draw(g);
 
         // Hero
         g.setColor(Color.BLUE);
@@ -127,5 +147,9 @@ public class GamePanel extends JPanel {
         for (Projectile b : bullets) {
             g.fillOval((int) b.x - 5, (int) b.y - 5, 10, 10);
         }
+
+        // Kill counter
+        g.setColor(Color.WHITE);
+        g.drawString("Kills: " + kills, 10, 20);
     }
 }
