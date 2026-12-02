@@ -26,19 +26,30 @@ public class GamePanel extends JPanel {
     private long lastAttack = 0;
     private final long attackCooldown = 400; // milliseconds
     private final int attackDamage = 20;
+    private final double bulletRange = 300; // how far a shot can travel
 
-    // Enemy
-    private Enemy enemy = new Enemy(600, 200, 100);
+    // Enemy minion
+    private Enemy enemy = new Enemy(600, 120, 100);
     private final int enemyDamage = 10;
-    private final long hitCooldown = 800; // milliseconds between enemy hits
+    private final long hitCooldown = 800;
     private long lastHit = 0;
+
+    // Tower and base
+    private Structure tower = new Structure(480, 225, 50, 200, new Color(150, 0, 150));
+    private Structure base = new Structure(690, 190, 80, 300, new Color(200, 100, 0));
+    private final double towerRange = 350;
+    private final int towerDamage = 10;
+    private final long towerCooldown = 1000;
+    private long lastTowerShot = 0;
 
     // Game state
     private int kills = 0;
     private boolean gameOver = false;
+    private boolean victory = false;
 
     private static class Projectile {
         double x, y, dx, dy;
+        double traveled = 0;
 
         Projectile(double x, double y, double dx, double dy) {
             this.x = x;
@@ -57,10 +68,10 @@ public class GamePanel extends JPanel {
             @Override
             public void keyPressed(KeyEvent e) {
                 setKey(e.getKeyCode(), true);
-                if (e.getKeyCode() == KeyEvent.VK_J && !gameOver) {
+                if (e.getKeyCode() == KeyEvent.VK_J && !gameOver && !victory) {
                     attack();
                 }
-                if (e.getKeyCode() == KeyEvent.VK_R && gameOver) {
+                if (e.getKeyCode() == KeyEvent.VK_R && (gameOver || victory)) {
                     restart();
                 }
             }
@@ -97,9 +108,21 @@ public class GamePanel extends JPanel {
         heroHealth = maxHeroHealth;
         kills = 0;
         bullets.clear();
-        enemy = new Enemy(600, 200, 100);
+        enemy = new Enemy(600, 120, 100);
+        tower = new Structure(480, 225, 50, 200, new Color(150, 0, 150));
+        base = new Structure(690, 190, 80, 300, new Color(200, 100, 0));
         lastHit = 0;
+        lastTowerShot = 0;
         gameOver = false;
+        victory = false;
+    }
+
+    private void damageHero(int amount) {
+        heroHealth -= amount;
+        if (heroHealth <= 0) {
+            heroHealth = 0;
+            gameOver = true;
+        }
     }
 
     private void attack() {
@@ -115,8 +138,14 @@ public class GamePanel extends JPanel {
         bullets.add(new Projectile(x + size / 2.0, y + size / 2.0, dx, dy));
     }
 
+    private boolean heroInTowerRange() {
+        double dist = Math.hypot(x + size / 2.0 - tower.getCenterX(),
+                                 y + size / 2.0 - tower.getCenterY());
+        return tower.isAlive() && dist <= towerRange;
+    }
+
     private void update() {
-        if (gameOver) {
+        if (gameOver || victory) {
             return; // freeze the game
         }
 
@@ -138,37 +167,53 @@ public class GamePanel extends JPanel {
         for (Projectile b : bullets) {
             b.x += b.dx;
             b.y += b.dy;
+            b.traveled += Math.hypot(b.dx, b.dy);
         }
 
-        // Remove projectiles that hit the enemy or left the map
+        // Projectiles hit things or disappear
         bullets.removeIf(b -> {
             if (enemy.isHit(b.x, b.y)) {
                 enemy.takeDamage(attackDamage);
                 return true;
             }
-            return b.x < 0 || b.x > getWidth() || b.y < 0 || b.y > getHeight();
+            if (tower.isAlive() && tower.isHit(b.x, b.y)) {
+                tower.takeDamage(attackDamage);
+                return true;
+            }
+            // The base can only be damaged after the tower is destroyed
+            if (!tower.isAlive() && base.isAlive() && base.isHit(b.x, b.y)) {
+                base.takeDamage(attackDamage);
+                return true;
+            }
+            return b.traveled > bulletRange
+                || b.x < 0 || b.x > getWidth() || b.y < 0 || b.y > getHeight();
         });
 
-        // Enemy chases the hero
-        enemy.chase(x + size / 2.0, y + size / 2.0);
-
-        // Enemy hurts the hero on contact (with a cooldown)
         long now = System.currentTimeMillis();
+
+        // Enemy minion chases the hero and hurts on contact
+        enemy.chase(x + size / 2.0, y + size / 2.0);
         if (enemy.touches(x, y, size) && now - lastHit >= hitCooldown) {
-            heroHealth -= enemyDamage;
+            damageHero(enemyDamage);
             lastHit = now;
-            if (heroHealth <= 0) {
-                heroHealth = 0;
-                gameOver = true;
-            }
         }
 
-        // Enemy died: count the kill and spawn a new one
+        // Tower shoots the hero while the hero is in range
+        if (heroInTowerRange() && now - lastTowerShot >= towerCooldown) {
+            damageHero(towerDamage);
+            lastTowerShot = now;
+        }
+
+        // Minion died: count the kill and spawn a new one near the base
         if (!enemy.isAlive()) {
             kills++;
-            int newX = 300 + (int) (Math.random() * 400);
-            int newY = 20 + (int) (Math.random() * (getHeight() - 100));
-            enemy = new Enemy(newX, newY, 100);
+            int newY = 40 + (int) (Math.random() * (getHeight() - 120));
+            enemy = new Enemy(650, newY, 100);
+        }
+
+        // Base destroyed: you win
+        if (!base.isAlive()) {
+            victory = true;
         }
     }
 
@@ -176,12 +221,28 @@ public class GamePanel extends JPanel {
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
 
-        // Enemy
+        // Tower range circle
+        if (tower.isAlive()) {
+            g.setColor(new Color(255, 0, 0, 90));
+            int r = (int) towerRange;
+            g.drawOval((int) tower.getCenterX() - r, (int) tower.getCenterY() - r, r * 2, r * 2);
+        }
+
+        // Structures and enemy
+        tower.draw(g);
+        base.draw(g);
         enemy.draw(g);
 
         // Hero
         g.setColor(Color.BLUE);
         g.fillOval(x, y, size, size);
+
+        // Tower targeting line
+        if (heroInTowerRange() && !gameOver) {
+            g.setColor(Color.RED);
+            g.drawLine((int) tower.getCenterX(), (int) tower.getCenterY(),
+                       x + size / 2, y + size / 2);
+        }
 
         // Projectiles
         g.setColor(Color.YELLOW);
@@ -189,7 +250,7 @@ public class GamePanel extends JPanel {
             g.fillOval((int) b.x - 5, (int) b.y - 5, 10, 10);
         }
 
-        // HUD: kill counter and hero health bar
+        // HUD
         g.setColor(Color.WHITE);
         g.setFont(new Font("Arial", Font.PLAIN, 14));
         g.drawString("Kills: " + kills, 10, 20);
@@ -198,11 +259,19 @@ public class GamePanel extends JPanel {
         g.setColor(Color.GREEN);
         g.fillRect(10, 30, (int) (150 * (heroHealth / (double) maxHeroHealth)), 14);
 
-        // Game over message
-        if (gameOver) {
+        g.setColor(Color.WHITE);
+        if (tower.isAlive()) {
+            g.drawString("Goal: destroy the tower, then the base!", 10, 65);
+        } else if (base.isAlive()) {
+            g.drawString("Tower destroyed! Attack the base!", 10, 65);
+        }
+
+        // End screens
+        if (gameOver || victory) {
             g.setColor(Color.WHITE);
             g.setFont(new Font("Arial", Font.BOLD, 36));
-            g.drawString("GAME OVER", getWidth() / 2 - 110, getHeight() / 2 - 10);
+            String message = victory ? "VICTORY!" : "GAME OVER";
+            g.drawString(message, getWidth() / 2 - 100, getHeight() / 2 - 10);
             g.setFont(new Font("Arial", Font.PLAIN, 18));
             g.drawString("Press R to restart", getWidth() / 2 - 75, getHeight() / 2 + 25);
         }
