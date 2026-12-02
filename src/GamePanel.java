@@ -21,12 +21,17 @@ public class GamePanel extends JPanel {
     private final int maxHeroHealth = 100;
     private int heroHealth = maxHeroHealth;
 
-    // Attack
+    // Basic attack (J)
     private final ArrayList<Projectile> bullets = new ArrayList<>();
     private long lastAttack = 0;
     private final long attackCooldown = 400; // milliseconds
     private final int attackDamage = 20;
-    private final double bulletRange = 300; // how far a shot can travel
+    private final double bulletRange = 300;
+
+    // Skill: Nova blast (Q)
+    private long lastSkill = 0;
+    private final long skillCooldown = 5000; // milliseconds
+    private final int skillDamage = 30;
 
     // Enemy minion
     private Enemy enemy = new Enemy(600, 120, 100);
@@ -50,12 +55,16 @@ public class GamePanel extends JPanel {
     private static class Projectile {
         double x, y, dx, dy;
         double traveled = 0;
+        int damage;
+        Color color;
 
-        Projectile(double x, double y, double dx, double dy) {
+        Projectile(double x, double y, double dx, double dy, int damage, Color color) {
             this.x = x;
             this.y = y;
             this.dx = dx;
             this.dy = dy;
+            this.damage = damage;
+            this.color = color;
         }
     }
 
@@ -70,6 +79,9 @@ public class GamePanel extends JPanel {
                 setKey(e.getKeyCode(), true);
                 if (e.getKeyCode() == KeyEvent.VK_J && !gameOver && !victory) {
                     attack();
+                }
+                if (e.getKeyCode() == KeyEvent.VK_Q && !gameOver && !victory) {
+                    useSkill();
                 }
                 if (e.getKeyCode() == KeyEvent.VK_R && (gameOver || victory)) {
                     restart();
@@ -113,6 +125,7 @@ public class GamePanel extends JPanel {
         base = new Structure(690, 190, 80, 300, new Color(200, 100, 0));
         lastHit = 0;
         lastTowerShot = 0;
+        lastSkill = 0;
         gameOver = false;
         victory = false;
     }
@@ -135,7 +148,25 @@ public class GamePanel extends JPanel {
         double length = Math.sqrt(faceX * faceX + faceY * faceY);
         double dx = faceX / length * 10;
         double dy = faceY / length * 10;
-        bullets.add(new Projectile(x + size / 2.0, y + size / 2.0, dx, dy));
+        bullets.add(new Projectile(x + size / 2.0, y + size / 2.0, dx, dy,
+                                   attackDamage, Color.YELLOW));
+    }
+
+    // Nova blast: 8 shots in a circle
+    private void useSkill() {
+        long now = System.currentTimeMillis();
+        if (now - lastSkill < skillCooldown) {
+            return; // still on cooldown
+        }
+        lastSkill = now;
+
+        for (int i = 0; i < 8; i++) {
+            double angle = i * Math.PI / 4;
+            double dx = Math.cos(angle) * 8;
+            double dy = Math.sin(angle) * 8;
+            bullets.add(new Projectile(x + size / 2.0, y + size / 2.0, dx, dy,
+                                       skillDamage, Color.ORANGE));
+        }
     }
 
     private boolean heroInTowerRange() {
@@ -173,16 +204,16 @@ public class GamePanel extends JPanel {
         // Projectiles hit things or disappear
         bullets.removeIf(b -> {
             if (enemy.isHit(b.x, b.y)) {
-                enemy.takeDamage(attackDamage);
+                enemy.takeDamage(b.damage);
                 return true;
             }
             if (tower.isAlive() && tower.isHit(b.x, b.y)) {
-                tower.takeDamage(attackDamage);
+                tower.takeDamage(b.damage);
                 return true;
             }
             // The base can only be damaged after the tower is destroyed
             if (!tower.isAlive() && base.isAlive() && base.isHit(b.x, b.y)) {
-                base.takeDamage(attackDamage);
+                base.takeDamage(b.damage);
                 return true;
             }
             return b.traveled > bulletRange
@@ -245,12 +276,12 @@ public class GamePanel extends JPanel {
         }
 
         // Projectiles
-        g.setColor(Color.YELLOW);
         for (Projectile b : bullets) {
+            g.setColor(b.color);
             g.fillOval((int) b.x - 5, (int) b.y - 5, 10, 10);
         }
 
-        // HUD
+        // HUD: kills and hero health
         g.setColor(Color.WHITE);
         g.setFont(new Font("Arial", Font.PLAIN, 14));
         g.drawString("Kills: " + kills, 10, 20);
@@ -259,11 +290,22 @@ public class GamePanel extends JPanel {
         g.setColor(Color.GREEN);
         g.fillRect(10, 30, (int) (150 * (heroHealth / (double) maxHeroHealth)), 14);
 
+        // HUD: skill cooldown bar
+        long now = System.currentTimeMillis();
+        long remaining = Math.max(0, skillCooldown - (now - lastSkill));
+        double ready = 1.0 - remaining / (double) skillCooldown;
+        g.setColor(Color.DARK_GRAY);
+        g.fillRect(10, 50, 150, 10);
+        g.setColor(remaining == 0 ? Color.ORANGE : new Color(120, 90, 30));
+        g.fillRect(10, 50, (int) (150 * ready), 10);
         g.setColor(Color.WHITE);
+        g.drawString(remaining == 0 ? "Q: Nova READY" : "Q: Nova recharging...", 170, 60);
+
+        // Goal text
         if (tower.isAlive()) {
-            g.drawString("Goal: destroy the tower, then the base!", 10, 65);
+            g.drawString("Goal: destroy the tower, then the base!", 10, 85);
         } else if (base.isAlive()) {
-            g.drawString("Tower destroyed! Attack the base!", 10, 65);
+            g.drawString("Tower destroyed! Attack the base!", 10, 85);
         }
 
         // End screens
