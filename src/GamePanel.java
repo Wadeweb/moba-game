@@ -14,7 +14,7 @@ public class GamePanel extends JPanel {
     private int x = 100;
     private int y = 200;
     private final int size = 40;
-    private final int speed = 4;
+    private int speed = 4;
     private boolean up, down, left, right;
     private int faceX = 1;
     private int faceY = 0;
@@ -25,13 +25,21 @@ public class GamePanel extends JPanel {
     private final ArrayList<Projectile> bullets = new ArrayList<>();
     private long lastAttack = 0;
     private final long attackCooldown = 400; // milliseconds
-    private final int attackDamage = 20;
+    private int attackDamage = 20;
     private final double bulletRange = 300;
 
     // Skill: Nova blast (Q)
     private long lastSkill = 0;
     private final long skillCooldown = 5000; // milliseconds
-    private final int skillDamage = 30;
+    private int skillDamage = 30;
+
+    // Gold and shop
+    private int gold = 0;
+    private int swordLevel = 0;
+    private int bootsLevel = 0;
+    private final int maxBoots = 3;
+    private final int potionCost = 40;
+    private boolean towerRewarded = false;
 
     // Enemy minion
     private Enemy enemy = new Enemy(600, 120, 100);
@@ -76,14 +84,17 @@ public class GamePanel extends JPanel {
         addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
-                setKey(e.getKeyCode(), true);
-                if (e.getKeyCode() == KeyEvent.VK_J && !gameOver && !victory) {
-                    attack();
+                int code = e.getKeyCode();
+                setKey(code, true);
+
+                if (!gameOver && !victory) {
+                    if (code == KeyEvent.VK_J) attack();
+                    if (code == KeyEvent.VK_Q) useSkill();
+                    if (code == KeyEvent.VK_1) buy(1);
+                    if (code == KeyEvent.VK_2) buy(2);
+                    if (code == KeyEvent.VK_3) buy(3);
                 }
-                if (e.getKeyCode() == KeyEvent.VK_Q && !gameOver && !victory) {
-                    useSkill();
-                }
-                if (e.getKeyCode() == KeyEvent.VK_R && (gameOver || victory)) {
+                if (code == KeyEvent.VK_R && (gameOver || victory)) {
                     restart();
                 }
             }
@@ -117,7 +128,14 @@ public class GamePanel extends JPanel {
     private void restart() {
         x = 100;
         y = 200;
+        speed = 4;
+        attackDamage = 20;
+        skillDamage = 30;
         heroHealth = maxHeroHealth;
+        gold = 0;
+        swordLevel = 0;
+        bootsLevel = 0;
+        towerRewarded = false;
         kills = 0;
         bullets.clear();
         enemy = new Enemy(600, 120, 100);
@@ -128,6 +146,32 @@ public class GamePanel extends JPanel {
         lastSkill = 0;
         gameOver = false;
         victory = false;
+    }
+
+    // Shop prices
+    private int swordCost() {
+        return 60 + 30 * swordLevel;
+    }
+
+    private int bootsCost() {
+        return 80 + 40 * bootsLevel;
+    }
+
+    // Buy an item from the shop (1 = sword, 2 = potion, 3 = boots)
+    private void buy(int item) {
+        if (item == 1 && gold >= swordCost()) {
+            gold -= swordCost();
+            swordLevel++;
+            attackDamage += 10;
+            skillDamage += 10;
+        } else if (item == 2 && gold >= potionCost && heroHealth < maxHeroHealth) {
+            gold -= potionCost;
+            heroHealth = Math.min(maxHeroHealth, heroHealth + 50);
+        } else if (item == 3 && bootsLevel < maxBoots && gold >= bootsCost()) {
+            gold -= bootsCost();
+            bootsLevel++;
+            speed++;
+        }
     }
 
     private void damageHero(int amount) {
@@ -156,7 +200,7 @@ public class GamePanel extends JPanel {
     private void useSkill() {
         long now = System.currentTimeMillis();
         if (now - lastSkill < skillCooldown) {
-            return; // still on cooldown
+            return;
         }
         lastSkill = now;
 
@@ -235,17 +279,30 @@ public class GamePanel extends JPanel {
             lastTowerShot = now;
         }
 
-        // Minion died: count the kill and spawn a new one near the base
+        // Minion died: earn gold and spawn a new one near the base
         if (!enemy.isAlive()) {
             kills++;
+            gold += 30;
             int newY = 40 + (int) (Math.random() * (getHeight() - 120));
             enemy = new Enemy(650, newY, 100);
+        }
+
+        // Tower destroyed: bonus gold (once)
+        if (!tower.isAlive() && !towerRewarded) {
+            gold += 50;
+            towerRewarded = true;
         }
 
         // Base destroyed: you win
         if (!base.isAlive()) {
             victory = true;
         }
+    }
+
+    // Draw one shop item: yellow if you can buy it, gray if not
+    private void drawShopItem(Graphics g, String text, boolean canBuy, int xPos, int yPos) {
+        g.setColor(canBuy ? Color.YELLOW : Color.LIGHT_GRAY);
+        g.drawString(text, xPos, yPos);
     }
 
     @Override
@@ -281,10 +338,12 @@ public class GamePanel extends JPanel {
             g.fillOval((int) b.x - 5, (int) b.y - 5, 10, 10);
         }
 
-        // HUD: kills and hero health
-        g.setColor(Color.WHITE);
+        // HUD: kills, gold and hero health
         g.setFont(new Font("Arial", Font.PLAIN, 14));
+        g.setColor(Color.WHITE);
         g.drawString("Kills: " + kills, 10, 20);
+        g.setColor(Color.YELLOW);
+        g.drawString("Gold: " + gold, 100, 20);
         g.setColor(Color.DARK_GRAY);
         g.fillRect(10, 30, 150, 14);
         g.setColor(Color.GREEN);
@@ -306,6 +365,19 @@ public class GamePanel extends JPanel {
             g.drawString("Goal: destroy the tower, then the base!", 10, 85);
         } else if (base.isAlive()) {
             g.drawString("Tower destroyed! Attack the base!", 10, 85);
+        }
+
+        // Shop bar at the bottom
+        int shopY = getHeight() - 12;
+        drawShopItem(g, "[1] Sword +10 dmg (" + swordCost() + "g)",
+                     gold >= swordCost(), 10, shopY);
+        drawShopItem(g, "[2] Potion +50 HP (" + potionCost + "g)",
+                     gold >= potionCost && heroHealth < maxHeroHealth, 250, shopY);
+        if (bootsLevel < maxBoots) {
+            drawShopItem(g, "[3] Boots +1 speed (" + bootsCost() + "g)",
+                         gold >= bootsCost(), 500, shopY);
+        } else {
+            drawShopItem(g, "[3] Boots MAX", false, 500, shopY);
         }
 
         // End screens
