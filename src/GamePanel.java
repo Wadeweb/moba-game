@@ -114,6 +114,10 @@ public class GamePanel extends JPanel {
                 int code = e.getKeyCode();
                 setKey(code, true);
 
+                if (code == KeyEvent.VK_M) {
+                    Sound.setEnabled(!Sound.isEnabled());
+                }
+
                 if (!gameOver && !victory) {
                     if (code == KeyEvent.VK_J) attack();
                     if (code == KeyEvent.VK_Q) useSkill();
@@ -203,13 +207,16 @@ public class GamePanel extends JPanel {
             swordLevel++;
             attackDamage += 10;
             skillDamage += 10;
+            Sound.buy();
         } else if (item == 2 && gold >= potionCost && heroHealth < maxHeroHealth) {
             gold -= potionCost;
             heroHealth = Math.min(maxHeroHealth, heroHealth + 50);
+            Sound.buy();
         } else if (item == 3 && bootsLevel < maxBoots && gold >= bootsCost()) {
             gold -= bootsCost();
             bootsLevel++;
             speed++;
+            Sound.buy();
         }
     }
 
@@ -218,6 +225,9 @@ public class GamePanel extends JPanel {
         if (heroHealth <= 0) {
             heroHealth = 0;
             gameOver = true;
+            Sound.gameOver();
+        } else {
+            Sound.hurt();
         }
     }
 
@@ -227,6 +237,7 @@ public class GamePanel extends JPanel {
             return;
         }
         lastAttack = now;
+        Sound.attack();
 
         double length = Math.sqrt(faceX * faceX + faceY * faceY);
         double dx = faceX / length * 10;
@@ -242,6 +253,7 @@ public class GamePanel extends JPanel {
             return;
         }
         lastSkill = now;
+        Sound.nova();
 
         for (int i = 0; i < 8; i++) {
             double angle = i * Math.PI / 4;
@@ -260,6 +272,7 @@ public class GamePanel extends JPanel {
         }
         lastUlt = now;
         ultEnd = now + ultDuration;
+        Sound.ultimate();
 
         clones.clear();
         for (int i = 0; i < 3; i++) {
@@ -408,6 +421,9 @@ public class GamePanel extends JPanel {
         int before = enemies.size();
         enemies.removeIf(en -> !en.isAlive());
         int killed = before - enemies.size();
+        if (killed > 0) {
+            Sound.kill();
+        }
         kills += killed;
         gold += 30 * killed;
 
@@ -420,11 +436,13 @@ public class GamePanel extends JPanel {
         if (!tower.isAlive() && !towerRewarded) {
             gold += 50;
             towerRewarded = true;
+            Sound.towerDown();
         }
 
         // Base destroyed: you win
         if (!base.isAlive()) {
             victory = true;
+            Sound.victory();
         }
     }
 
@@ -509,6 +527,10 @@ public class GamePanel extends JPanel {
         g.fillRect(10, 30, 150, 14);
         g.setColor(Color.GREEN);
         g.fillRect(10, 30, (int) (150 * (heroHealth / (double) maxHeroHealth)), 14);
+
+        // HUD: sound on/off (top right)
+        g.setColor(Color.WHITE);
+        g.drawString("M: sound " + (Sound.isEnabled() ? "ON" : "OFF"), getWidth() - 110, 20);
 
         // HUD: skill cooldown bar (Q)
         long now = System.currentTimeMillis();
