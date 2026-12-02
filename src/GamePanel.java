@@ -33,6 +33,15 @@ public class GamePanel extends JPanel {
     private final long skillCooldown = 5000; // milliseconds
     private int skillDamage = 30;
 
+    // Ultimate: Clone Army (E)
+    private final ArrayList<Clone> clones = new ArrayList<>();
+    private long lastUlt = 0;
+    private long ultEnd = 0;
+    private final long ultCooldown = 20000;  // milliseconds
+    private final long ultDuration = 8000;   // how long the clones last
+    private final long cloneFireDelay = 600; // time between clone shots
+    private final double cloneRange = 300;
+
     // Gold and shop
     private int gold = 0;
     private int swordLevel = 0;
@@ -41,8 +50,12 @@ public class GamePanel extends JPanel {
     private final int potionCost = 40;
     private boolean towerRewarded = false;
 
-    // Enemy minion
-    private Enemy enemy = new Enemy(600, 120, 100);
+    // Enemy minion waves
+    private final ArrayList<Enemy> enemies = new ArrayList<>();
+    private final int maxEnemies = 4;
+    private final long spawnInterval = 5000; // milliseconds between spawns
+    private long lastSpawn = System.currentTimeMillis();
+    private final int enemyHealth = 60;
     private final int enemyDamage = 10;
     private final long hitCooldown = 800;
     private long lastHit = 0;
@@ -76,10 +89,22 @@ public class GamePanel extends JPanel {
         }
     }
 
+    // A clone orbits the hero and shoots on its own
+    private static class Clone {
+        double angle;
+        double x, y;
+        long lastShot = 0;
+
+        Clone(double angle) {
+            this.angle = angle;
+        }
+    }
+
     public GamePanel() {
         setPreferredSize(new Dimension(800, 500));
         setBackground(new Color(60, 140, 60));
         setFocusable(true);
+        spawnEnemy();
 
         addKeyListener(new KeyAdapter() {
             @Override
@@ -90,6 +115,7 @@ public class GamePanel extends JPanel {
                 if (!gameOver && !victory) {
                     if (code == KeyEvent.VK_J) attack();
                     if (code == KeyEvent.VK_Q) useSkill();
+                    if (code == KeyEvent.VK_E) useUltimate();
                     if (code == KeyEvent.VK_1) buy(1);
                     if (code == KeyEvent.VK_2) buy(2);
                     if (code == KeyEvent.VK_3) buy(3);
@@ -125,6 +151,13 @@ public class GamePanel extends JPanel {
         if (code == KeyEvent.VK_D) right = pressed;
     }
 
+    // Create a new minion near the enemy base
+    private void spawnEnemy() {
+        int newY = 40 + (int) (Math.random() * (500 - 120));
+        enemies.add(new Enemy(650, newY, enemyHealth));
+        lastSpawn = System.currentTimeMillis();
+    }
+
     private void restart() {
         x = 100;
         y = 200;
@@ -138,12 +171,16 @@ public class GamePanel extends JPanel {
         towerRewarded = false;
         kills = 0;
         bullets.clear();
-        enemy = new Enemy(600, 120, 100);
+        clones.clear();
+        enemies.clear();
+        spawnEnemy();
         tower = new Structure(480, 225, 50, 200, new Color(150, 0, 150));
         base = new Structure(690, 190, 80, 300, new Color(200, 100, 0));
         lastHit = 0;
         lastTowerShot = 0;
         lastSkill = 0;
+        lastUlt = 0;
+        ultEnd = 0;
         gameOver = false;
         victory = false;
     }
@@ -213,6 +250,81 @@ public class GamePanel extends JPanel {
         }
     }
 
+    // Ultimate: summon 3 clones that fight for a few seconds
+    private void useUltimate() {
+        long now = System.currentTimeMillis();
+        if (now - lastUlt < ultCooldown) {
+            return;
+        }
+        lastUlt = now;
+        ultEnd = now + ultDuration;
+
+        clones.clear();
+        for (int i = 0; i < 3; i++) {
+            clones.add(new Clone(i * 2 * Math.PI / 3));
+        }
+    }
+
+    // Find the closest target to a point; returns {x, y} or null if none in range
+    private double[] findTarget(double fromX, double fromY) {
+        double bestDist = cloneRange;
+        double[] best = null;
+
+        for (Enemy en : enemies) {
+            double d = Math.hypot(en.getCenterX() - fromX, en.getCenterY() - fromY);
+            if (d <= bestDist) {
+                bestDist = d;
+                best = new double[] { en.getCenterX(), en.getCenterY() };
+            }
+        }
+        if (tower.isAlive()) {
+            double d = Math.hypot(tower.getCenterX() - fromX, tower.getCenterY() - fromY);
+            if (d <= bestDist) {
+                bestDist = d;
+                best = new double[] { tower.getCenterX(), tower.getCenterY() };
+            }
+        } else if (base.isAlive()) {
+            double d = Math.hypot(base.getCenterX() - fromX, base.getCenterY() - fromY);
+            if (d <= bestDist) {
+                bestDist = d;
+                best = new double[] { base.getCenterX(), base.getCenterY() };
+            }
+        }
+        return best;
+    }
+
+    // Move the clones around the hero and let them shoot
+    private void updateClones(long now) {
+        if (now > ultEnd) {
+            clones.clear();
+            return;
+        }
+
+        double heroCx = x + size / 2.0;
+        double heroCy = y + size / 2.0;
+
+        for (Clone c : clones) {
+            c.angle += 0.05;
+            c.x = heroCx + Math.cos(c.angle) * 70;
+            c.y = heroCy + Math.sin(c.angle) * 70;
+
+            if (now - c.lastShot >= cloneFireDelay) {
+                double[] target = findTarget(c.x, c.y);
+                if (target != null) {
+                    double ddx = target[0] - c.x;
+                    double ddy = target[1] - c.y;
+                    double len = Math.hypot(ddx, ddy);
+                    if (len > 0) {
+                        bullets.add(new Projectile(c.x, c.y, ddx / len * 9, ddy / len * 9,
+                                                   Math.max(5, attackDamage / 2),
+                                                   new Color(100, 200, 255)));
+                        c.lastShot = now;
+                    }
+                }
+            }
+        }
+    }
+
     private boolean heroInTowerRange() {
         double dist = Math.hypot(x + size / 2.0 - tower.getCenterX(),
                                  y + size / 2.0 - tower.getCenterY());
@@ -238,6 +350,11 @@ public class GamePanel extends JPanel {
         x = Math.max(0, Math.min(x, getWidth() - size));
         y = Math.max(0, Math.min(y, getHeight() - size));
 
+        long now = System.currentTimeMillis();
+
+        // Clones follow the hero and shoot
+        updateClones(now);
+
         // Move projectiles
         for (Projectile b : bullets) {
             b.x += b.dx;
@@ -247,9 +364,11 @@ public class GamePanel extends JPanel {
 
         // Projectiles hit things or disappear
         bullets.removeIf(b -> {
-            if (enemy.isHit(b.x, b.y)) {
-                enemy.takeDamage(b.damage);
-                return true;
+            for (Enemy en : enemies) {
+                if (en.isHit(b.x, b.y)) {
+                    en.takeDamage(b.damage);
+                    return true;
+                }
             }
             if (tower.isAlive() && tower.isHit(b.x, b.y)) {
                 tower.takeDamage(b.damage);
@@ -264,11 +383,15 @@ public class GamePanel extends JPanel {
                 || b.x < 0 || b.x > getWidth() || b.y < 0 || b.y > getHeight();
         });
 
-        long now = System.currentTimeMillis();
-
-        // Enemy minion chases the hero and hurts on contact
-        enemy.chase(x + size / 2.0, y + size / 2.0);
-        if (enemy.touches(x, y, size) && now - lastHit >= hitCooldown) {
+        // Every minion chases the hero; any one touching hurts (shared cooldown)
+        boolean touching = false;
+        for (Enemy en : enemies) {
+            en.chase(x + size / 2.0, y + size / 2.0);
+            if (en.touches(x, y, size)) {
+                touching = true;
+            }
+        }
+        if (touching && now - lastHit >= hitCooldown) {
             damageHero(enemyDamage);
             lastHit = now;
         }
@@ -279,12 +402,16 @@ public class GamePanel extends JPanel {
             lastTowerShot = now;
         }
 
-        // Minion died: earn gold and spawn a new one near the base
-        if (!enemy.isAlive()) {
-            kills++;
-            gold += 30;
-            int newY = 40 + (int) (Math.random() * (getHeight() - 120));
-            enemy = new Enemy(650, newY, 100);
+        // Remove dead minions: each one gives a kill and gold
+        int before = enemies.size();
+        enemies.removeIf(en -> !en.isAlive());
+        int killed = before - enemies.size();
+        kills += killed;
+        gold += 30 * killed;
+
+        // Spawn a new minion on a timer, up to the maximum
+        if (enemies.size() < maxEnemies && now - lastSpawn >= spawnInterval) {
+            spawnEnemy();
         }
 
         // Tower destroyed: bonus gold (once)
@@ -316,14 +443,24 @@ public class GamePanel extends JPanel {
             g.drawOval((int) tower.getCenterX() - r, (int) tower.getCenterY() - r, r * 2, r * 2);
         }
 
-        // Structures and enemy
+        // Structures and minions
         tower.draw(g);
         base.draw(g);
-        enemy.draw(g);
+        for (Enemy en : enemies) {
+            en.draw(g);
+        }
 
         // Hero
         g.setColor(Color.BLUE);
         g.fillOval(x, y, size, size);
+
+        // Clones (light blue with an orange outline)
+        for (Clone c : clones) {
+            g.setColor(new Color(80, 180, 255, 170));
+            g.fillOval((int) c.x - 20, (int) c.y - 20, 40, 40);
+            g.setColor(Color.ORANGE);
+            g.drawOval((int) c.x - 20, (int) c.y - 20, 40, 40);
+        }
 
         // Tower targeting line
         if (heroInTowerRange() && !gameOver) {
@@ -349,7 +486,7 @@ public class GamePanel extends JPanel {
         g.setColor(Color.GREEN);
         g.fillRect(10, 30, (int) (150 * (heroHealth / (double) maxHeroHealth)), 14);
 
-        // HUD: skill cooldown bar
+        // HUD: skill cooldown bar (Q)
         long now = System.currentTimeMillis();
         long remaining = Math.max(0, skillCooldown - (now - lastSkill));
         double ready = 1.0 - remaining / (double) skillCooldown;
@@ -360,11 +497,30 @@ public class GamePanel extends JPanel {
         g.setColor(Color.WHITE);
         g.drawString(remaining == 0 ? "Q: Nova READY" : "Q: Nova recharging...", 170, 60);
 
+        // HUD: ultimate cooldown bar (E)
+        long ultRemaining = Math.max(0, ultCooldown - (now - lastUlt));
+        double ultReady = 1.0 - ultRemaining / (double) ultCooldown;
+        g.setColor(Color.DARK_GRAY);
+        g.fillRect(10, 66, 150, 10);
+        g.setColor(ultRemaining == 0 ? Color.CYAN : new Color(40, 100, 130));
+        g.fillRect(10, 66, (int) (150 * ultReady), 10);
+        g.setColor(Color.WHITE);
+        String ultText;
+        if (!clones.isEmpty()) {
+            ultText = "E: Clones active! " + Math.max(0, (ultEnd - now) / 1000 + 1) + "s";
+        } else if (ultRemaining == 0) {
+            ultText = "E: Clone Army READY";
+        } else {
+            ultText = "E: Clone Army recharging...";
+        }
+        g.drawString(ultText, 170, 76);
+
         // Goal text
+        g.setColor(Color.WHITE);
         if (tower.isAlive()) {
-            g.drawString("Goal: destroy the tower, then the base!", 10, 85);
+            g.drawString("Goal: destroy the tower, then the base!", 10, 100);
         } else if (base.isAlive()) {
-            g.drawString("Tower destroyed! Attack the base!", 10, 85);
+            g.drawString("Tower destroyed! Attack the base!", 10, 100);
         }
 
         // Shop bar at the bottom

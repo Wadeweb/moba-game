@@ -41,6 +41,13 @@ public class Enemy {
         }
     }
 
+    public double getCenterX() {
+        return x + size / 2.0;
+    }
+
+    public double getCenterY() {
+        return y + size / 2.0;
+    }
     // Is the enemy overlapping the hero's box?
     public boolean touches(int hx, int hy, int hsize) {
         return x < hx + hsize && x + size > hx
