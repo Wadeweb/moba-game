@@ -1,12 +1,13 @@
 import java.awt.Color;
 import java.awt.Graphics;
 
+// Basic melee minion. Other enemy types extend this class.
 public class Enemy {
 
-    private double x;
-    private double y;
-    private final int size = 50;
-    private final double speed = 1.5;
+    protected double x;
+    protected double y;
+    protected final int size = 50;
+    protected double speed = 1.5;
     private final int maxHealth;
     private int health;
 
@@ -15,6 +16,14 @@ public class Enemy {
         this.y = y;
         this.maxHealth = maxHealth;
         this.health = maxHealth;
+    }
+
+    public double getCenterX() {
+        return x + size / 2.0;
+    }
+
+    public double getCenterY() {
+        return y + size / 2.0;
     }
 
     public boolean isAlive() {
@@ -30,10 +39,20 @@ public class Enemy {
         return px >= x && px <= x + size && py >= y && py <= y + size;
     }
 
+    // Gold given when this enemy dies
+    public int getReward() {
+        return 30;
+    }
+
+    // Body color (subclasses can change it)
+    protected Color getBodyColor() {
+        return Color.RED;
+    }
+
     // Walk toward a target point
     public void chase(double targetX, double targetY) {
-        double dx = targetX - (x + size / 2.0);
-        double dy = targetY - (y + size / 2.0);
+        double dx = targetX - getCenterX();
+        double dy = targetY - getCenterY();
         double length = Math.sqrt(dx * dx + dy * dy);
         if (length > 1) {
             x += dx / length * speed;
@@ -41,13 +60,11 @@ public class Enemy {
         }
     }
 
-    public double getCenterX() {
-        return x + size / 2.0;
+    // Melee enemies never shoot. Returns a direction {dx, dy} when it shoots.
+    public double[] tryShoot(double targetX, double targetY, long now) {
+        return null;
     }
 
-    public double getCenterY() {
-        return y + size / 2.0;
-    }
     // Is the enemy overlapping the hero's box?
     public boolean touches(int hx, int hy, int hsize) {
         return x < hx + hsize && x + size > hx
@@ -59,7 +76,7 @@ public class Enemy {
         int drawY = (int) y;
 
         // Body
-        g.setColor(Color.RED);
+        g.setColor(getBodyColor());
         g.fillRect(drawX, drawY, size, size);
 
         // Health bar

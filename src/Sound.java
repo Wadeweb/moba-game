@@ -66,4 +66,5 @@ public class Sound {
     public static void towerDown() { tone(150, 40, 500, 0.50); }
     public static void gameOver()  { tone(400, 100, 700, 0.40); }
     public static void victory()   { tone(400, 1200, 700, 0.40); }
+    public static void dash()      { tone(400, 1200, 120, 0.25); }
 }

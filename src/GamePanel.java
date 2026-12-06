@@ -1,5 +1,3 @@
-import javax.swing.JPanel;
-import javax.swing.Timer;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -9,12 +7,19 @@ import java.awt.Graphics2D;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
+import javax.swing.JPanel;
+import javax.swing.Timer;
 
 public class GamePanel extends JPanel {
 
     // World size (the window is a camera that moves around inside it)
     private static final int WORLD_W = 2000;
     private static final int WORLD_H = 1200;
+
+    // Game screens
+    private boolean started = false;  // false = start menu
+    private boolean paused = false;
+    private long pauseStart = 0;
 
     // Hero
     private int x = 150;
@@ -48,6 +53,12 @@ public class GamePanel extends JPanel {
     private final long cloneFireDelay = 600; // time between clone shots
     private final double cloneRange = 300;
 
+    // Dash (SPACE)
+    private long lastDash = 0;
+    private long dashEnd = 0;
+    private final long dashCooldown = 3000;  // milliseconds
+    private final long dashDuration = 150;   // how long the burst lasts
+
     // Gold and shop
     private int gold = 0;
     private int swordLevel = 0;
@@ -58,13 +69,18 @@ public class GamePanel extends JPanel {
 
     // Enemy minion waves
     private final ArrayList<Enemy> enemies = new ArrayList<>();
+    private final ArrayList<EnemyShot> enemyShots = new ArrayList<>();
     private final int maxEnemies = 4;
     private final long spawnInterval = 5000; // milliseconds between spawns
     private long lastSpawn = System.currentTimeMillis();
     private final int enemyHealth = 60;
     private final int enemyDamage = 10;
+    private final int enemyShotDamage = 8;
     private final long hitCooldown = 800;
     private long lastHit = 0;
+
+    // Floating damage numbers
+    private final ArrayList<FloatingText> floatingTexts = new ArrayList<>();
 
     // Tower and base
     private Structure tower = newTower();
@@ -95,6 +111,19 @@ public class GamePanel extends JPanel {
         }
     }
 
+    // A shot fired by a ranged enemy
+    private static class EnemyShot {
+        double x, y, dx, dy;
+        double traveled = 0;
+
+        EnemyShot(double x, double y, double dx, double dy) {
+            this.x = x;
+            this.y = y;
+            this.dx = dx;
+            this.dy = dy;
+        }
+    }
+
     // A clone orbits the hero and shoots on its own
     private static class Clone {
         double angle;
@@ -106,11 +135,25 @@ public class GamePanel extends JPanel {
         }
     }
 
+    // A number that floats up and fades out
+    private static class FloatingText {
+        double x, y;
+        String text;
+        Color color;
+        int life = 40; // frames left
+
+        FloatingText(double x, double y, String text, Color color) {
+            this.x = x;
+            this.y = y;
+            this.text = text;
+            this.color = color;
+        }
+    }
+
     public GamePanel() {
         setPreferredSize(new Dimension(800, 500));
         setBackground(new Color(60, 140, 60));
         setFocusable(true);
-        spawnEnemy();
 
         addKeyListener(new KeyAdapter() {
             @Override
@@ -122,10 +165,24 @@ public class GamePanel extends JPanel {
                     Sound.setEnabled(!Sound.isEnabled());
                 }
 
-                if (!gameOver && !victory) {
+                // Start menu: only ENTER does something
+                if (!started) {
+                    if (code == KeyEvent.VK_ENTER) {
+                        started = true;
+                        restart();
+                    }
+                    return;
+                }
+
+                if (code == KeyEvent.VK_P && !gameOver && !victory) {
+                    togglePause();
+                }
+
+                if (!paused && !gameOver && !victory) {
                     if (code == KeyEvent.VK_J) attack();
                     if (code == KeyEvent.VK_Q) useSkill();
                     if (code == KeyEvent.VK_E) useUltimate();
+                    if (code == KeyEvent.VK_SPACE) useDash();
                     if (code == KeyEvent.VK_1) buy(1);
                     if (code == KeyEvent.VK_2) buy(2);
                     if (code == KeyEvent.VK_3) buy(3);
@@ -170,10 +227,14 @@ public class GamePanel extends JPanel {
         if (code == KeyEvent.VK_D) right = pressed;
     }
 
-    // Create a new minion near the enemy base
+    // Create a new minion near the enemy base (1 in 3 is a ranged minion)
     private void spawnEnemy() {
         int newY = 150 + (int) (Math.random() * (WORLD_H - 300));
-        enemies.add(new Enemy(1700, newY, enemyHealth));
+        if (Math.random() < 0.33) {
+            enemies.add(new RangedEnemy(1700, newY, enemyHealth - 10));
+        } else {
+            enemies.add(new Enemy(1700, newY, enemyHealth));
+        }
         lastSpawn = System.currentTimeMillis();
     }
 
@@ -191,6 +252,8 @@ public class GamePanel extends JPanel {
         kills = 0;
         bullets.clear();
         clones.clear();
+        enemyShots.clear();
+        floatingTexts.clear();
         enemies.clear();
         spawnEnemy();
         tower = newTower();
@@ -200,8 +263,39 @@ public class GamePanel extends JPanel {
         lastSkill = 0;
         lastUlt = 0;
         ultEnd = 0;
+        lastDash = 0;
+        dashEnd = 0;
+        paused = false;
         gameOver = false;
         victory = false;
+    }
+
+    // Pause the game, and when resuming, push every timer forward
+    // so cooldowns and spawns don't "run" while paused
+    private void togglePause() {
+        long now = System.currentTimeMillis();
+        if (!paused) {
+            paused = true;
+            pauseStart = now;
+        } else {
+            paused = false;
+            shiftTimers(now - pauseStart);
+        }
+    }
+
+    private void shiftTimers(long d) {
+        lastAttack += d;
+        lastSkill += d;
+        lastUlt += d;
+        ultEnd += d;
+        lastDash += d;
+        dashEnd += d;
+        lastHit += d;
+        lastTowerShot += d;
+        lastSpawn += d;
+        for (Clone c : clones) {
+            c.lastShot += d;
+        }
     }
 
     // Shop prices
@@ -234,6 +328,7 @@ public class GamePanel extends JPanel {
     }
 
     private void damageHero(int amount) {
+        floatingTexts.add(new FloatingText(x + size / 2.0 - 10, y - 5, "-" + amount, Color.RED));
         heroHealth -= amount;
         if (heroHealth <= 0) {
             heroHealth = 0;
@@ -291,6 +386,17 @@ public class GamePanel extends JPanel {
         for (int i = 0; i < 3; i++) {
             clones.add(new Clone(i * 2 * Math.PI / 3));
         }
+    }
+
+    // Dash: a quick burst of speed in the direction you are facing
+    private void useDash() {
+        long now = System.currentTimeMillis();
+        if (now - lastDash < dashCooldown) {
+            return;
+        }
+        lastDash = now;
+        dashEnd = now + dashDuration;
+        Sound.dash();
     }
 
     // Find the closest target to a point; returns {x, y} or null if none in range
@@ -360,9 +466,12 @@ public class GamePanel extends JPanel {
     }
 
     private void update() {
-        if (gameOver || victory) {
-            return; // freeze the game
+        if (!started || paused || gameOver || victory) {
+            return; // menu, pause or end screen: freeze the game
         }
+
+        long now = System.currentTimeMillis();
+        boolean dashing = now < dashEnd;
 
         int dx = (right ? 1 : 0) - (left ? 1 : 0);
         int dy = (down ? 1 : 0) - (up ? 1 : 0);
@@ -372,14 +481,17 @@ public class GamePanel extends JPanel {
             faceY = dy;
         }
 
-        x += dx * speed;
-        y += dy * speed;
+        // While dashing, move in the facing direction at triple speed
+        int moveX = dashing ? faceX : dx;
+        int moveY = dashing ? faceY : dy;
+        int moveSpeed = dashing ? speed * 3 : speed;
+
+        x += moveX * moveSpeed;
+        y += moveY * moveSpeed;
 
         // Keep the hero inside the world
         x = Math.max(0, Math.min(x, WORLD_W - size));
         y = Math.max(0, Math.min(y, WORLD_H - size));
-
-        long now = System.currentTimeMillis();
 
         // Clones follow the hero and shoot
         updateClones(now);
@@ -391,33 +503,43 @@ public class GamePanel extends JPanel {
             b.traveled += Math.hypot(b.dx, b.dy);
         }
 
-        // Projectiles hit things or disappear
+        // Projectiles hit things (showing damage numbers) or disappear
         bullets.removeIf(b -> {
             for (Enemy en : enemies) {
                 if (en.isHit(b.x, b.y)) {
                     en.takeDamage(b.damage);
+                    floatingTexts.add(new FloatingText(b.x, b.y, "" + b.damage, b.color));
                     return true;
                 }
             }
             if (tower.isAlive() && tower.isHit(b.x, b.y)) {
                 tower.takeDamage(b.damage);
+                floatingTexts.add(new FloatingText(b.x, b.y, "" + b.damage, b.color));
                 return true;
             }
             // The base can only be damaged after the tower is destroyed
             if (!tower.isAlive() && base.isAlive() && base.isHit(b.x, b.y)) {
                 base.takeDamage(b.damage);
+                floatingTexts.add(new FloatingText(b.x, b.y, "" + b.damage, b.color));
                 return true;
             }
             return b.traveled > bulletRange
                 || b.x < 0 || b.x > WORLD_W || b.y < 0 || b.y > WORLD_H;
         });
 
-        // Every minion chases the hero; any one touching hurts (shared cooldown)
+        // Every minion chases the hero; ranged ones also shoot
+        double heroCx = x + size / 2.0;
+        double heroCy = y + size / 2.0;
         boolean touching = false;
         for (Enemy en : enemies) {
-            en.chase(x + size / 2.0, y + size / 2.0);
+            en.chase(heroCx, heroCy);
             if (en.touches(x, y, size)) {
                 touching = true;
+            }
+            double[] dir = en.tryShoot(heroCx, heroCy, now);
+            if (dir != null) {
+                enemyShots.add(new EnemyShot(en.getCenterX(), en.getCenterY(),
+                                             dir[0] * 5, dir[1] * 5));
             }
         }
         if (touching && now - lastHit >= hitCooldown) {
@@ -425,21 +547,49 @@ public class GamePanel extends JPanel {
             lastHit = now;
         }
 
+        // Enemy shots fly and hurt the hero
+        for (EnemyShot s : enemyShots) {
+            s.x += s.dx;
+            s.y += s.dy;
+            s.traveled += Math.hypot(s.dx, s.dy);
+        }
+        enemyShots.removeIf(s -> {
+            if (s.x >= x && s.x <= x + size && s.y >= y && s.y <= y + size) {
+                damageHero(enemyShotDamage);
+                return true;
+            }
+            return s.traveled > 500
+                || s.x < 0 || s.x > WORLD_W || s.y < 0 || s.y > WORLD_H;
+        });
+
         // Tower shoots the hero while the hero is in range
         if (heroInTowerRange() && now - lastTowerShot >= towerCooldown) {
             damageHero(towerDamage);
             lastTowerShot = now;
         }
 
-        // Remove dead minions: each one gives a kill and gold
-        int before = enemies.size();
-        enemies.removeIf(en -> !en.isAlive());
-        int killed = before - enemies.size();
+        // Dead minions: each gives a kill and gold (ranged ones give more)
+        int killed = 0;
+        for (Enemy en : enemies) {
+            if (!en.isAlive()) {
+                killed++;
+                gold += en.getReward();
+                floatingTexts.add(new FloatingText(en.getCenterX(), en.getCenterY() - 30,
+                                                   "+" + en.getReward() + "g", Color.YELLOW));
+            }
+        }
         if (killed > 0) {
             Sound.kill();
+            kills += killed;
         }
-        kills += killed;
-        gold += 30 * killed;
+        enemies.removeIf(en -> !en.isAlive());
+
+        // Damage numbers float up and fade
+        for (FloatingText t : floatingTexts) {
+            t.y -= 0.8;
+            t.life--;
+        }
+        floatingTexts.removeIf(t -> t.life <= 0);
 
         // Spawn a new minion on a timer, up to the maximum
         if (enemies.size() < maxEnemies && now - lastSpawn >= spawnInterval) {
@@ -472,9 +622,54 @@ public class GamePanel extends JPanel {
         g.fillOval((int) px - radius, (int) py - radius, radius * 2, radius * 2);
     }
 
+    // Draw text centered horizontally
+    private void drawCentered(Graphics g, String text, int yPos) {
+        int w = g.getFontMetrics().stringWidth(text);
+        g.drawString(text, (getWidth() - w) / 2, yPos);
+    }
+
+    // Start menu screen
+    private void drawMenu(Graphics g) {
+        g.setColor(new Color(20, 40, 30));
+        g.fillRect(0, 0, getWidth(), getHeight());
+
+        g.setColor(Color.ORANGE);
+        g.setFont(new Font("Arial", Font.BOLD, 44));
+        drawCentered(g, "MOBA GAME", 90);
+
+        g.setColor(Color.WHITE);
+        g.setFont(new Font("Arial", Font.PLAIN, 16));
+        drawCentered(g, "Destroy the enemy tower, then the base!", 125);
+
+        String[] lines = {
+            "W A S D  -  Move",
+            "J  -  Attack",
+            "Q  -  Nova blast",
+            "E  -  Clone Army (ultimate)",
+            "SPACE  -  Dash",
+            "1 / 2 / 3  -  Shop (sword, potion, boots)",
+            "P  -  Pause          M  -  Sound on/off"
+        };
+        int lineY = 175;
+        for (String line : lines) {
+            drawCentered(g, line, lineY);
+            lineY += 28;
+        }
+
+        g.setColor(Color.YELLOW);
+        g.setFont(new Font("Arial", Font.BOLD, 22));
+        drawCentered(g, "Press ENTER to start", 440);
+    }
+
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
+
+        // Start menu: draw it and stop
+        if (!started) {
+            drawMenu(g);
+            return;
+        }
 
         // Camera: follow the hero, but never show outside the world
         int camX = Math.max(0, Math.min(x + size / 2 - getWidth() / 2, WORLD_W - getWidth()));
@@ -512,6 +707,14 @@ public class GamePanel extends JPanel {
         base.draw(g);
         for (Enemy en : enemies) {
             en.draw(g);
+        }
+
+        // Dash afterimages
+        if (System.currentTimeMillis() < dashEnd) {
+            g.setColor(new Color(255, 255, 255, 110));
+            g.fillOval(x - faceX * 20, y - faceY * 20, size, size);
+            g.setColor(new Color(255, 255, 255, 60));
+            g.fillOval(x - faceX * 40, y - faceY * 40, size, size);
         }
 
         // Hero: staff first, so the body draws on top of it
@@ -561,6 +764,20 @@ public class GamePanel extends JPanel {
             g.fillOval((int) b.x - 5, (int) b.y - 5, 10, 10);
         }
 
+        // Enemy shots (purple)
+        g.setColor(new Color(200, 80, 255));
+        for (EnemyShot s : enemyShots) {
+            g.fillOval((int) s.x - 6, (int) s.y - 6, 12, 12);
+        }
+
+        // Floating damage numbers
+        g.setFont(new Font("Arial", Font.BOLD, 14));
+        for (FloatingText t : floatingTexts) {
+            int alpha = Math.max(0, Math.min(255, t.life * 255 / 40));
+            g.setColor(new Color(t.color.getRed(), t.color.getGreen(), t.color.getBlue(), alpha));
+            g.drawString(t.text, (int) t.x, (int) t.y);
+        }
+
         // ===== Screen drawing (HUD stays fixed on screen) =====
         g.translate(camX, camY);
 
@@ -608,12 +825,21 @@ public class GamePanel extends JPanel {
         }
         g.drawString(ultText, 170, 76);
 
-        // Goal text
+        // HUD: dash cooldown bar (SPACE)
+        long dashRemaining = Math.max(0, dashCooldown - (now - lastDash));
+        double dashReady = 1.0 - dashRemaining / (double) dashCooldown;
+        g.setColor(Color.DARK_GRAY);
+        g.fillRect(10, 82, 150, 10);
+        g.setColor(dashRemaining == 0 ? Color.WHITE : Color.GRAY);
+        g.fillRect(10, 82, (int) (150 * dashReady), 10);
         g.setColor(Color.WHITE);
+        g.drawString(dashRemaining == 0 ? "SPACE: Dash READY" : "SPACE: Dash recharging...", 170, 92);
+
+        // Goal text
         if (tower.isAlive()) {
-            g.drawString("Goal: destroy the tower, then the base!", 10, 100);
+            g.drawString("Goal: destroy the tower, then the base!", 10, 115);
         } else if (base.isAlive()) {
-            g.drawString("Tower destroyed! Attack the base!", 10, 100);
+            g.drawString("Tower destroyed! Attack the base!", 10, 115);
         }
 
         // Minimap (top right, under the sound text)
@@ -660,14 +886,24 @@ public class GamePanel extends JPanel {
             drawShopItem(g, "[3] Boots MAX", false, 500, shopY);
         }
 
+        // Pause screen
+        if (paused) {
+            g.setColor(new Color(0, 0, 0, 150));
+            g.fillRect(0, 0, getWidth(), getHeight());
+            g.setColor(Color.WHITE);
+            g.setFont(new Font("Arial", Font.BOLD, 36));
+            drawCentered(g, "PAUSED", getHeight() / 2 - 10);
+            g.setFont(new Font("Arial", Font.PLAIN, 18));
+            drawCentered(g, "Press P to resume", getHeight() / 2 + 25);
+        }
+
         // End screens
         if (gameOver || victory) {
             g.setColor(Color.WHITE);
             g.setFont(new Font("Arial", Font.BOLD, 36));
-            String message = victory ? "VICTORY!" : "GAME OVER";
-            g.drawString(message, getWidth() / 2 - 100, getHeight() / 2 - 10);
+            drawCentered(g, victory ? "VICTORY!" : "GAME OVER", getHeight() / 2 - 10);
             g.setFont(new Font("Arial", Font.PLAIN, 18));
-            g.drawString("Press R to restart", getWidth() / 2 - 75, getHeight() / 2 + 25);
+            drawCentered(g, "Press R to restart", getHeight() / 2 + 25);
         }
     }
 }
