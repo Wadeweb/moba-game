@@ -1,3 +1,5 @@
+import javax.swing.JPanel;
+import javax.swing.Timer;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -7,14 +9,16 @@ import java.awt.Graphics2D;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
-import javax.swing.JPanel;
-import javax.swing.Timer;
 
 public class GamePanel extends JPanel {
 
+    // World size (the window is a camera that moves around inside it)
+    private static final int WORLD_W = 2000;
+    private static final int WORLD_H = 1200;
+
     // Hero
-    private int x = 100;
-    private int y = 200;
+    private int x = 150;
+    private int y = 580;
     private final int size = 40;
     private int speed = 4;
     private boolean up, down, left, right;
@@ -63,8 +67,8 @@ public class GamePanel extends JPanel {
     private long lastHit = 0;
 
     // Tower and base
-    private Structure tower = new Structure(480, 225, 50, 200, new Color(150, 0, 150));
-    private Structure base = new Structure(690, 190, 80, 300, new Color(200, 100, 0));
+    private Structure tower = newTower();
+    private Structure base = newBase();
     private final double towerRange = 350;
     private final int towerDamage = 10;
     private final long towerCooldown = 1000;
@@ -150,6 +154,15 @@ public class GamePanel extends JPanel {
         requestFocusInWindow();
     }
 
+    // Tower and base are created here so restart() can rebuild them
+    private Structure newTower() {
+        return new Structure(1400, 575, 50, 200, new Color(150, 0, 150));
+    }
+
+    private Structure newBase() {
+        return new Structure(1800, 560, 80, 300, new Color(200, 100, 0));
+    }
+
     private void setKey(int code, boolean pressed) {
         if (code == KeyEvent.VK_W) up = pressed;
         if (code == KeyEvent.VK_S) down = pressed;
@@ -159,14 +172,14 @@ public class GamePanel extends JPanel {
 
     // Create a new minion near the enemy base
     private void spawnEnemy() {
-        int newY = 40 + (int) (Math.random() * (500 - 120));
-        enemies.add(new Enemy(650, newY, enemyHealth));
+        int newY = 150 + (int) (Math.random() * (WORLD_H - 300));
+        enemies.add(new Enemy(1700, newY, enemyHealth));
         lastSpawn = System.currentTimeMillis();
     }
 
     private void restart() {
-        x = 100;
-        y = 200;
+        x = 150;
+        y = 580;
         speed = 4;
         attackDamage = 20;
         skillDamage = 30;
@@ -180,8 +193,8 @@ public class GamePanel extends JPanel {
         clones.clear();
         enemies.clear();
         spawnEnemy();
-        tower = new Structure(480, 225, 50, 200, new Color(150, 0, 150));
-        base = new Structure(690, 190, 80, 300, new Color(200, 100, 0));
+        tower = newTower();
+        base = newBase();
         lastHit = 0;
         lastTowerShot = 0;
         lastSkill = 0;
@@ -362,8 +375,9 @@ public class GamePanel extends JPanel {
         x += dx * speed;
         y += dy * speed;
 
-        x = Math.max(0, Math.min(x, getWidth() - size));
-        y = Math.max(0, Math.min(y, getHeight() - size));
+        // Keep the hero inside the world
+        x = Math.max(0, Math.min(x, WORLD_W - size));
+        y = Math.max(0, Math.min(y, WORLD_H - size));
 
         long now = System.currentTimeMillis();
 
@@ -395,7 +409,7 @@ public class GamePanel extends JPanel {
                 return true;
             }
             return b.traveled > bulletRange
-                || b.x < 0 || b.x > getWidth() || b.y < 0 || b.y > getHeight();
+                || b.x < 0 || b.x > WORLD_W || b.y < 0 || b.y > WORLD_H;
         });
 
         // Every minion chases the hero; any one touching hurts (shared cooldown)
@@ -452,9 +466,39 @@ public class GamePanel extends JPanel {
         g.drawString(text, xPos, yPos);
     }
 
+    // Draw a small dot on the minimap
+    private void drawDot(Graphics g, Color color, double px, double py, int radius) {
+        g.setColor(color);
+        g.fillOval((int) px - radius, (int) py - radius, radius * 2, radius * 2);
+    }
+
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
+
+        // Camera: follow the hero, but never show outside the world
+        int camX = Math.max(0, Math.min(x + size / 2 - getWidth() / 2, WORLD_W - getWidth()));
+        int camY = Math.max(0, Math.min(y + size / 2 - getHeight() / 2, WORLD_H - getHeight()));
+
+        // ===== World drawing (moves with the camera) =====
+        g.translate(-camX, -camY);
+
+        // Lane
+        g.setColor(new Color(194, 170, 110));
+        g.fillRect(0, 500, WORLD_W, 200);
+
+        // Grid, so you can see yourself moving
+        g.setColor(new Color(0, 0, 0, 30));
+        for (int gx = 0; gx <= WORLD_W; gx += 100) {
+            g.drawLine(gx, 0, gx, WORLD_H);
+        }
+        for (int gy = 0; gy <= WORLD_H; gy += 100) {
+            g.drawLine(0, gy, WORLD_W, gy);
+        }
+
+        // World border
+        g.setColor(Color.DARK_GRAY);
+        g.drawRect(0, 0, WORLD_W, WORLD_H);
 
         // Tower range circle
         if (tower.isAlive()) {
@@ -517,6 +561,9 @@ public class GamePanel extends JPanel {
             g.fillOval((int) b.x - 5, (int) b.y - 5, 10, 10);
         }
 
+        // ===== Screen drawing (HUD stays fixed on screen) =====
+        g.translate(camX, camY);
+
         // HUD: kills, gold and hero health
         g.setFont(new Font("Arial", Font.PLAIN, 14));
         g.setColor(Color.WHITE);
@@ -568,6 +615,37 @@ public class GamePanel extends JPanel {
         } else if (base.isAlive()) {
             g.drawString("Tower destroyed! Attack the base!", 10, 100);
         }
+
+        // Minimap (top right, under the sound text)
+        int mmW = 150;
+        int mmH = 90;
+        int mmX = getWidth() - mmW - 10;
+        int mmY = 30;
+        double sx = mmW / (double) WORLD_W;
+        double sy = mmH / (double) WORLD_H;
+
+        g.setColor(new Color(0, 0, 0, 150));
+        g.fillRect(mmX, mmY, mmW, mmH);
+        g.setColor(new Color(194, 170, 110));
+        g.fillRect(mmX, mmY + (int) (500 * sy), mmW, (int) (200 * sy));
+        g.setColor(Color.WHITE);
+        g.drawRect(mmX, mmY, mmW, mmH);
+        // The rectangle showing what the camera sees
+        g.drawRect(mmX + (int) (camX * sx), mmY + (int) (camY * sy),
+                   (int) (getWidth() * sx), (int) (getHeight() * sy));
+
+        if (tower.isAlive()) {
+            drawDot(g, new Color(180, 0, 180), mmX + tower.getCenterX() * sx,
+                    mmY + tower.getCenterY() * sy, 3);
+        }
+        if (base.isAlive()) {
+            drawDot(g, new Color(255, 120, 0), mmX + base.getCenterX() * sx,
+                    mmY + base.getCenterY() * sy, 4);
+        }
+        for (Enemy en : enemies) {
+            drawDot(g, Color.RED, mmX + en.getCenterX() * sx, mmY + en.getCenterY() * sy, 2);
+        }
+        drawDot(g, Color.CYAN, mmX + (x + size / 2.0) * sx, mmY + (y + size / 2.0) * sy, 3);
 
         // Shop bar at the bottom
         int shopY = getHeight() - 12;
