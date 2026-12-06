@@ -4,17 +4,28 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Image;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
+import java.io.File;
 import java.util.ArrayList;
+import java.util.Random;
+import javax.imageio.ImageIO;
 import javax.swing.JPanel;
 import javax.swing.Timer;
 
 public class GamePanel extends JPanel {
 
-    // World size (the window is a camera that moves around inside it)
-    private static final int WORLD_W = 2000;
-    private static final int WORLD_H = 1200;
+    // World size (the window is a camera that moves around inside it).
+    // Change these two numbers to make the map bigger or smaller.
+    private static final int WORLD_W = 4000;
+    private static final int WORLD_H = 2400;
+
+    // Lane (the tan strip across the middle) and hero start, worked out from the world size
+    private static final int LANE_H = 200;
+    private static final int LANE_Y = WORLD_H / 2 - LANE_H / 2;
+    private static final int START_X = 200;
+    private static final int START_Y = WORLD_H / 2 - 20;
 
     // Game screens
     private boolean started = false;  // false = start menu
@@ -22,8 +33,8 @@ public class GamePanel extends JPanel {
     private long pauseStart = 0;
 
     // Hero
-    private int x = 150;
-    private int y = 580;
+    private int x = START_X;
+    private int y = START_Y;
     private final int size = 40;
     private int speed = 4;
     private boolean up, down, left, right;
@@ -31,6 +42,7 @@ public class GamePanel extends JPanel {
     private int faceY = 0;
     private final int maxHeroHealth = 100;
     private int heroHealth = maxHeroHealth;
+    private final Image heroImage = loadHeroImage();
 
     // Basic attack (J)
     private final ArrayList<Projectile> bullets = new ArrayList<>();
@@ -81,6 +93,9 @@ public class GamePanel extends JPanel {
 
     // Floating damage numbers
     private final ArrayList<FloatingText> floatingTexts = new ArrayList<>();
+
+    // Decoration: trees scattered around the map
+    private final ArrayList<int[]> trees = makeTrees();
 
     // Tower and base
     private Structure tower = newTower();
@@ -211,13 +226,37 @@ public class GamePanel extends JPanel {
         requestFocusInWindow();
     }
 
+    // Load the hero picture; returns null if it can't be found
+    private Image loadHeroImage() {
+        try {
+            return ImageIO.read(new File("images/hero.png"));
+        } catch (Exception e) {
+            return null; // no picture: the code-drawn hero is used instead
+        }
+    }
+
+    // Place trees at fixed random spots (same every run), keeping the lane clear
+    private ArrayList<int[]> makeTrees() {
+        ArrayList<int[]> list = new ArrayList<>();
+        Random rnd = new Random(7);
+        for (int i = 0; i < 220; i++) {
+            int tx = 60 + rnd.nextInt(WORLD_W - 120);
+            int ty = 60 + rnd.nextInt(WORLD_H - 120);
+            if (ty > LANE_Y - 70 && ty < LANE_Y + LANE_H + 70) {
+                continue; // keep the lane clear
+            }
+            list.add(new int[] { tx, ty });
+        }
+        return list;
+    }
+
     // Tower and base are created here so restart() can rebuild them
     private Structure newTower() {
-        return new Structure(1400, 575, 50, 200, new Color(150, 0, 150));
+        return new Structure(WORLD_W - 700, WORLD_H / 2 - 25, 50, 200, new Color(150, 0, 150));
     }
 
     private Structure newBase() {
-        return new Structure(1800, 560, 80, 300, new Color(200, 100, 0));
+        return new Structure(WORLD_W - 200, WORLD_H / 2 - 40, 80, 300, new Color(200, 100, 0));
     }
 
     private void setKey(int code, boolean pressed) {
@@ -227,20 +266,22 @@ public class GamePanel extends JPanel {
         if (code == KeyEvent.VK_D) right = pressed;
     }
 
-    // Create a new minion near the enemy base (1 in 3 is a ranged minion)
+    // Create a new minion somewhere in the enemy half of the map
+    // (1 in 3 is a ranged minion)
     private void spawnEnemy() {
-        int newY = 150 + (int) (Math.random() * (WORLD_H - 300));
+        int newX = WORLD_W / 3 + (int) (Math.random() * (WORLD_W - 900 - WORLD_W / 3));
+        int newY = 300 + (int) (Math.random() * (WORLD_H - 600));
         if (Math.random() < 0.33) {
-            enemies.add(new RangedEnemy(1700, newY, enemyHealth - 10));
+            enemies.add(new RangedEnemy(newX, newY, enemyHealth - 10));
         } else {
-            enemies.add(new Enemy(1700, newY, enemyHealth));
+            enemies.add(new Enemy(newX, newY, enemyHealth));
         }
         lastSpawn = System.currentTimeMillis();
     }
 
     private void restart() {
-        x = 150;
-        y = 580;
+        x = START_X;
+        y = START_Y;
         speed = 4;
         attackDamage = 20;
         skillDamage = 30;
@@ -680,15 +721,29 @@ public class GamePanel extends JPanel {
 
         // Lane
         g.setColor(new Color(194, 170, 110));
-        g.fillRect(0, 500, WORLD_W, 200);
+        g.fillRect(0, LANE_Y, WORLD_W, LANE_H);
 
         // Grid, so you can see yourself moving
         g.setColor(new Color(0, 0, 0, 30));
-        for (int gx = 0; gx <= WORLD_W; gx += 100) {
+        for (int gx = 0; gx <= WORLD_W; gx += 200) {
             g.drawLine(gx, 0, gx, WORLD_H);
         }
-        for (int gy = 0; gy <= WORLD_H; gy += 100) {
+        for (int gy = 0; gy <= WORLD_H; gy += 200) {
             g.drawLine(0, gy, WORLD_W, gy);
+        }
+
+        // Trees (only the ones on screen are drawn)
+        for (int[] t : trees) {
+            if (t[0] + 40 < camX || t[0] - 40 > camX + getWidth()
+                    || t[1] + 40 < camY || t[1] - 40 > camY + getHeight()) {
+                continue;
+            }
+            g.setColor(new Color(90, 60, 30));
+            g.fillRect(t[0] - 4, t[1] + 10, 8, 18);
+            g.setColor(new Color(30, 100, 40));
+            g.fillOval(t[0] - 24, t[1] - 24, 48, 48);
+            g.setColor(new Color(50, 130, 55));
+            g.fillOval(t[0] - 14, t[1] - 18, 24, 24);
         }
 
         // World border
@@ -717,31 +772,49 @@ public class GamePanel extends JPanel {
             g.fillOval(x - faceX * 40, y - faceY * 40, size, size);
         }
 
-        // Hero: staff first, so the body draws on top of it
-        Graphics2D g2 = (Graphics2D) g;
-        double faceLen = Math.hypot(faceX, faceY);
-        int cx = x + size / 2;
-        int cy = y + size / 2;
-        int staffX = (int) (cx + faceX / faceLen * 34);
-        int staffY = (int) (cy + faceY / faceLen * 34);
+        // Hero: use the picture if there is one, otherwise draw it with code
+        if (heroImage != null) {
+            int iw = heroImage.getWidth(null);
+            int ih = heroImage.getHeight(null);
+            int drawH = 64;
+            int drawW = iw * drawH / ih;
+            int drawX = x + size / 2 - drawW / 2;
+            int drawY = y + size - drawH;
+            if (faceX < 0) {
+                // facing left: draw the picture mirrored
+                g.drawImage(heroImage, drawX + drawW, drawY, drawX, drawY + drawH,
+                            0, 0, iw, ih, null);
+            } else {
+                g.drawImage(heroImage, drawX, drawY, drawX + drawW, drawY + drawH,
+                            0, 0, iw, ih, null);
+            }
+        } else {
+            // Staff first, so the body draws on top of it
+            Graphics2D g2 = (Graphics2D) g;
+            double faceLen = Math.hypot(faceX, faceY);
+            int cx = x + size / 2;
+            int cy = y + size / 2;
+            int staffX = (int) (cx + faceX / faceLen * 34);
+            int staffY = (int) (cy + faceY / faceLen * 34);
 
-        g2.setColor(new Color(139, 90, 43));
-        g2.setStroke(new BasicStroke(5));
-        g2.drawLine(cx, cy, staffX, staffY);
-        g2.setStroke(new BasicStroke(1));
+            g2.setColor(new Color(139, 90, 43));
+            g2.setStroke(new BasicStroke(5));
+            g2.drawLine(cx, cy, staffX, staffY);
+            g2.setStroke(new BasicStroke(1));
 
-        // Body
-        g.setColor(new Color(240, 180, 40));
-        g.fillOval(x, y, size, size);
-        g.setColor(Color.ORANGE);
-        g.drawOval(x, y, size, size);
+            // Body
+            g.setColor(new Color(240, 180, 40));
+            g.fillOval(x, y, size, size);
+            g.setColor(Color.ORANGE);
+            g.drawOval(x, y, size, size);
 
-        // Face
-        g.setColor(new Color(255, 220, 170));
-        g.fillOval(x + 8, y + 10, 24, 22);
-        g.setColor(Color.BLACK);
-        g.fillOval(x + 14, y + 17, 4, 4);
-        g.fillOval(x + 22, y + 17, 4, 4);
+            // Face
+            g.setColor(new Color(255, 220, 170));
+            g.fillOval(x + 8, y + 10, 24, 22);
+            g.setColor(Color.BLACK);
+            g.fillOval(x + 14, y + 17, 4, 4);
+            g.fillOval(x + 22, y + 17, 4, 4);
+        }
 
         // Clones (light blue with an orange outline)
         for (Clone c : clones) {
@@ -843,8 +916,8 @@ public class GamePanel extends JPanel {
         }
 
         // Minimap (top right, under the sound text)
-        int mmW = 150;
-        int mmH = 90;
+        int mmW = 180;
+        int mmH = 108;
         int mmX = getWidth() - mmW - 10;
         int mmY = 30;
         double sx = mmW / (double) WORLD_W;
@@ -853,7 +926,7 @@ public class GamePanel extends JPanel {
         g.setColor(new Color(0, 0, 0, 150));
         g.fillRect(mmX, mmY, mmW, mmH);
         g.setColor(new Color(194, 170, 110));
-        g.fillRect(mmX, mmY + (int) (500 * sy), mmW, (int) (200 * sy));
+        g.fillRect(mmX, mmY + (int) (LANE_Y * sy), mmW, Math.max(2, (int) (LANE_H * sy)));
         g.setColor(Color.WHITE);
         g.drawRect(mmX, mmY, mmW, mmH);
         // The rectangle showing what the camera sees
