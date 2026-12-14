@@ -26,6 +26,15 @@ public class Enemy {
         return y + size / 2.0;
     }
 
+    public int getSize() {
+        return size;
+    }
+
+    // Health as a number between 0 and 1 (used for health bars)
+    public double getHealthRatio() {
+        return Math.max(health, 0) / (double) maxHealth;
+    }
+
     public boolean isAlive() {
         return health > 0;
     }
@@ -71,19 +80,17 @@ public class Enemy {
             && y < hy + hsize && y + size > hy;
     }
 
+    // Simple flat drawing (the game now draws enemies in GamePanel instead)
     public void draw(Graphics g) {
         int drawX = (int) x;
         int drawY = (int) y;
 
-        // Body
         g.setColor(getBodyColor());
         g.fillRect(drawX, drawY, size, size);
 
-        // Health bar
         g.setColor(Color.DARK_GRAY);
         g.fillRect(drawX, drawY - 12, size, 6);
         g.setColor(Color.GREEN);
-        int barWidth = (int) (size * (Math.max(health, 0) / (double) maxHealth));
-        g.fillRect(drawX, drawY - 12, barWidth, 6);
+        g.fillRect(drawX, drawY - 12, (int) (size * getHealthRatio()), 6);
     }
 }

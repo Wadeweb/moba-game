@@ -28,6 +28,19 @@ public class Structure {
         return y + size / 2.0;
     }
 
+    public int getSize() {
+        return size;
+    }
+
+    public Color getColor() {
+        return color;
+    }
+
+    // Health as a number between 0 and 1 (used for health bars)
+    public double getHealthRatio() {
+        return Math.max(health, 0) / (double) maxHealth;
+    }
+
     public boolean isAlive() {
         return health > 0;
     }
@@ -40,9 +53,9 @@ public class Structure {
         return px >= x && px <= x + size && py >= y && py <= y + size;
     }
 
+    // Simple flat drawing (the game now draws structures in GamePanel instead)
     public void draw(Graphics g) {
         if (!isAlive()) {
-            // Destroyed: draw gray rubble
             g.setColor(Color.GRAY);
             g.fillRect(x, y + size - 10, size, 10);
             return;
@@ -51,11 +64,9 @@ public class Structure {
         g.setColor(color);
         g.fillRect(x, y, size, size);
 
-        // Health bar
         g.setColor(Color.DARK_GRAY);
         g.fillRect(x, y - 12, size, 6);
         g.setColor(Color.GREEN);
-        int barWidth = (int) (size * (Math.max(health, 0) / (double) maxHealth));
-        g.fillRect(x, y - 12, barWidth, 6);
+        g.fillRect(x, y - 12, (int) (size * getHealthRatio()), 6);
     }
 }

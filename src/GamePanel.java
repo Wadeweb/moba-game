@@ -21,11 +21,19 @@ public class GamePanel extends JPanel {
     private static final int WORLD_W = 4000;
     private static final int WORLD_H = 2400;
 
+    // 2.5D look: how much the ground is squashed vertically.
+    // 1.0 = flat top-down view, lower = more tilted (try 0.5 to 0.8)
+    private static final double TILT = 0.6;
+
     // Lane (the tan strip across the middle) and hero start, worked out from the world size
     private static final int LANE_H = 200;
     private static final int LANE_Y = WORLD_H / 2 - LANE_H / 2;
     private static final int START_X = 200;
     private static final int START_Y = WORLD_H / 2 - 20;
+
+    // Camera position (top-left of the view, in world coordinates)
+    private int camX = 0;
+    private int camY = 0;
 
     // Game screens
     private boolean started = false;  // false = start menu
@@ -162,6 +170,17 @@ public class GamePanel extends JPanel {
             this.y = y;
             this.text = text;
             this.color = color;
+        }
+    }
+
+    // Something standing on the ground. Drawn back-to-front using sortY.
+    private static class Renderable {
+        final double sortY;
+        final Runnable draw;
+
+        Renderable(double sortY, Runnable draw) {
+            this.sortY = sortY;
+            this.draw = draw;
         }
     }
 
@@ -651,6 +670,271 @@ public class GamePanel extends JPanel {
         }
     }
 
+    // ===================== DRAWING =====================
+
+    // Convert a world x position to a screen x position
+    private int sx(double wx) {
+        return (int) (wx - camX);
+    }
+
+    // Convert a world y position to a screen y position (squashed by TILT)
+    private int sy(double wy) {
+        return (int) ((wy - camY) * TILT);
+    }
+
+    // Make a color lighter (factor > 1) or darker (factor < 1)
+    private Color shade(Color c, double f) {
+        return new Color(Math.min(255, (int) (c.getRed() * f)),
+                         Math.min(255, (int) (c.getGreen() * f)),
+                         Math.min(255, (int) (c.getBlue() * f)),
+                         c.getAlpha());
+    }
+
+    // Soft dark oval on the ground under something
+    private void drawShadow(Graphics g, double wx, double wy, int w) {
+        int h = Math.max(4, (int) (w * 0.35));
+        g.setColor(new Color(0, 0, 0, 70));
+        g.fillOval(sx(wx) - w / 2, sy(wy) - h / 2, w, h);
+    }
+
+    // A 3D-looking box: front face, top face and a shadow.
+    // wx, wy = center on the ground. h = height in pixels. lift = how high above the ground.
+    private void drawBox(Graphics g, double wx, double wy, int w, int d, int h, int lift, Color c) {
+        int cx = sx(wx);
+        int cy = sy(wy);
+        int depth = Math.max(2, (int) (d * TILT));
+        int left = cx - w / 2;
+        int front = cy + depth / 2 - lift;
+        int back = cy - depth / 2 - lift;
+
+        if (lift == 0) {
+            drawShadow(g, wx + 6, wy + 6, (int) (w * 1.3));
+        }
+
+        // Front face (darker)
+        g.setColor(shade(c, 0.7));
+        g.fillRect(left, front - h, w, h);
+        // Top face (lighter)
+        g.setColor(shade(c, 1.15));
+        g.fillRect(left, back - h, w, front - back);
+        // Outlines
+        g.setColor(shade(c, 0.45));
+        g.drawRect(left, front - h, w, h);
+        g.drawRect(left, back - h, w, front - back);
+    }
+
+    // Health bar drawn just above topY
+    private void drawBar(Graphics g, int cx, int topY, int w, double ratio) {
+        g.setColor(Color.DARK_GRAY);
+        g.fillRect(cx - w / 2, topY - 10, w, 6);
+        g.setColor(Color.GREEN);
+        g.fillRect(cx - w / 2, topY - 10, (int) (w * Math.max(0, ratio)), 6);
+    }
+
+    private void drawEnemy(Graphics g, Enemy en) {
+        double wx = en.getCenterX();
+        double wy = en.getCenterY();
+        int w = (int) (en.getSize() * 0.9);
+        int h = (en instanceof RangedEnemy) ? 54 : 40;
+        int depth = Math.max(2, (int) (w * TILT));
+
+        drawBox(g, wx, wy, w, w, h, 0, en.getBodyColor());
+
+        // Eyes on the front face
+        int cx = sx(wx);
+        int front = sy(wy) + depth / 2;
+        g.setColor(Color.WHITE);
+        g.fillOval(cx - 12, front - h + 8, 10, 10);
+        g.fillOval(cx + 2, front - h + 8, 10, 10);
+        g.setColor(Color.BLACK);
+        g.fillOval(cx - 8, front - h + 11, 4, 5);
+        g.fillOval(cx + 6, front - h + 11, 4, 5);
+
+        drawBar(g, cx, sy(wy) - depth / 2 - h, w, en.getHealthRatio());
+    }
+
+    private void drawStructure(Graphics g, Structure s, boolean isBase) {
+        double wx = s.getCenterX();
+        double wy = s.getCenterY();
+        int w = s.getSize();
+
+        // Destroyed: low pile of rubble
+        if (!s.isAlive()) {
+            drawBox(g, wx, wy, w, w, 10, 0, Color.GRAY);
+            return;
+        }
+
+        Color c = s.getColor();
+        int cx = sx(wx);
+        int depth = Math.max(2, (int) (w * TILT));
+        int topY;
+
+        if (isBase) {
+            // Big lower block with a smaller block on top
+            drawBox(g, wx, wy, w, w, 60, 0, c);
+            int w2 = (int) (w * 0.6);
+            drawBox(g, wx, wy, w2, w2, 36, 60, shade(c, 1.1));
+            topY = sy(wy) - (int) (w2 * TILT) / 2 - 96;
+        } else {
+            // Tall tower with a glowing orb on top
+            drawBox(g, wx, wy, w, w, 100, 0, c);
+            int boxTop = sy(wy) - depth / 2 - 100;
+            g.setColor(new Color(255, 220, 80, 90));
+            g.fillOval(cx - 16, boxTop - 26, 32, 32);
+            g.setColor(new Color(255, 230, 100));
+            g.fillOval(cx - 9, boxTop - 19, 18, 18);
+            topY = boxTop - 30;
+        }
+
+        drawBar(g, cx, topY, w, s.getHealthRatio());
+    }
+
+    private void drawTree(Graphics g, int wx, int wy) {
+        int cx = sx(wx);
+        int cy = sy(wy);
+        drawShadow(g, wx + 8, wy + 6, 50);
+
+        // Trunk
+        g.setColor(new Color(90, 60, 30));
+        g.fillRect(cx - 5, cy - 28, 10, 28);
+        // Leaves (three layers)
+        g.setColor(new Color(25, 90, 35));
+        g.fillOval(cx - 26, cy - 78, 52, 56);
+        g.setColor(new Color(40, 120, 50));
+        g.fillOval(cx - 18, cy - 86, 36, 40);
+        g.setColor(new Color(70, 150, 70));
+        g.fillOval(cx - 10, cy - 82, 14, 14);
+    }
+
+    private void drawStaff(Graphics2D g2, int fromX, int fromY, int toX, int toY) {
+        g2.setColor(new Color(139, 90, 43));
+        g2.setStroke(new BasicStroke(5));
+        g2.drawLine(fromX, fromY, toX, toY);
+        g2.setStroke(new BasicStroke(1));
+        g2.setColor(Color.ORANGE);
+        g2.fillOval(toX - 5, toY - 5, 10, 10);
+    }
+
+    private void drawHero(Graphics g, long now) {
+        double hcx = x + size / 2.0;
+        double hcy = y + size / 2.0;
+        int scx = sx(hcx);
+        int scy = sy(hcy);
+        int bodyY = scy - 24; // center of the body, above the ground
+
+        drawShadow(g, hcx + 4, hcy + 4, 50);
+
+        // Dash afterimages
+        if (now < dashEnd) {
+            g.setColor(new Color(255, 255, 255, 110));
+            g.fillOval(scx - faceX * 20 - 20, bodyY - (int) (faceY * 20 * TILT) - 26, 40, 52);
+            g.setColor(new Color(255, 255, 255, 60));
+            g.fillOval(scx - faceX * 40 - 20, bodyY - (int) (faceY * 40 * TILT) - 26, 40, 52);
+        }
+
+        // Custom picture, if there is one
+        if (heroImage != null) {
+            int iw = heroImage.getWidth(null);
+            int ih = heroImage.getHeight(null);
+            int drawH = 72;
+            int drawW = iw * drawH / ih;
+            int drawX = scx - drawW / 2;
+            int drawY = scy + 8 - drawH;
+            if (faceX < 0) {
+                // facing left: draw the picture mirrored
+                g.drawImage(heroImage, drawX + drawW, drawY, drawX, drawY + drawH,
+                            0, 0, iw, ih, null);
+            } else {
+                g.drawImage(heroImage, drawX, drawY, drawX + drawW, drawY + drawH,
+                            0, 0, iw, ih, null);
+            }
+            return;
+        }
+
+        // Code-drawn hero
+        Graphics2D g2 = (Graphics2D) g;
+        double len = Math.hypot(faceX, faceY);
+        int endX = scx + (int) (faceX / len * 34);
+        int endY = bodyY + (int) (faceY / len * 34 * TILT);
+        boolean staffBehind = faceY < 0;
+
+        if (staffBehind) {
+            drawStaff(g2, scx, bodyY, endX, endY);
+        }
+
+        // Body with a highlight so it looks round
+        g.setColor(new Color(240, 180, 40));
+        g.fillOval(scx - 20, bodyY - 26, 40, 52);
+        g.setColor(Color.ORANGE);
+        g.drawOval(scx - 20, bodyY - 26, 40, 52);
+        g.setColor(new Color(255, 235, 150, 150));
+        g.fillOval(scx - 13, bodyY - 20, 14, 18);
+
+        // Face (hidden when walking away from the camera)
+        if (faceY >= 0) {
+            int fx = scx + faceX * 4;
+            g.setColor(new Color(255, 220, 170));
+            g.fillOval(fx - 12, bodyY - 14, 24, 20);
+            g.setColor(Color.BLACK);
+            g.fillOval(fx - 7, bodyY - 7, 4, 4);
+            g.fillOval(fx + 3, bodyY - 7, 4, 4);
+        }
+
+        if (!staffBehind) {
+            drawStaff(g2, scx, bodyY, endX, endY);
+        }
+    }
+
+    // A floating clone orb that bobs up and down
+    private void drawClone(Graphics g, Clone c, long now) {
+        drawShadow(g, c.x, c.y, 26);
+        int bob = (int) (Math.sin(now / 200.0 + c.angle) * 4);
+        int cx = sx(c.x);
+        int cy = sy(c.y) - 30 - bob;
+        g.setColor(new Color(80, 180, 255, 190));
+        g.fillOval(cx - 14, cy - 14, 28, 28);
+        g.setColor(new Color(255, 255, 255, 170));
+        g.fillOval(cx - 8, cy - 10, 10, 10);
+        g.setColor(Color.ORANGE);
+        g.drawOval(cx - 14, cy - 14, 28, 28);
+    }
+
+    // Grass, lane and tower range
+    private void drawGround(Graphics g, double viewWorldH) {
+        // Checkered grass
+        int startTx = (camX / 200) * 200;
+        int startTy = (camY / 200) * 200;
+        for (int tx = startTx; tx < camX + getWidth(); tx += 200) {
+            for (int ty = startTy; ty < camY + viewWorldH; ty += 200) {
+                boolean dark = ((tx / 200) + (ty / 200)) % 2 == 0;
+                g.setColor(dark ? new Color(56, 135, 56) : new Color(66, 150, 66));
+                int y1 = sy(ty);
+                int y2 = sy(ty + 200);
+                g.fillRect(sx(tx), y1, 200, y2 - y1 + 1);
+            }
+        }
+
+        // Lane with a raised front edge
+        int laneTop = sy(LANE_Y);
+        int laneBottom = sy(LANE_Y + LANE_H);
+        g.setColor(new Color(194, 170, 110));
+        g.fillRect(sx(0), laneTop, WORLD_W, laneBottom - laneTop);
+        g.setColor(new Color(150, 125, 75));
+        g.fillRect(sx(0), laneBottom, WORLD_W, 8);
+
+        // World border
+        g.setColor(Color.DARK_GRAY);
+        g.drawRect(sx(0), sy(0), WORLD_W, (int) (WORLD_H * TILT));
+
+        // Tower range (an oval on the ground)
+        if (tower.isAlive()) {
+            int r = (int) towerRange;
+            g.setColor(new Color(255, 0, 0, 90));
+            g.drawOval(sx(tower.getCenterX()) - r, sy(tower.getCenterY()) - (int) (r * TILT),
+                       r * 2, (int) (r * 2 * TILT));
+        }
+    }
+
     // Draw one shop item: yellow if you can buy it, gray if not
     private void drawShopItem(Graphics g, String text, boolean canBuy, int xPos, int yPos) {
         g.setColor(canBuy ? Color.YELLOW : Color.LIGHT_GRAY);
@@ -712,135 +996,66 @@ public class GamePanel extends JPanel {
             return;
         }
 
-        // Camera: follow the hero, but never show outside the world
-        int camX = Math.max(0, Math.min(x + size / 2 - getWidth() / 2, WORLD_W - getWidth()));
-        int camY = Math.max(0, Math.min(y + size / 2 - getHeight() / 2, WORLD_H - getHeight()));
+        long now = System.currentTimeMillis();
 
-        // ===== World drawing (moves with the camera) =====
-        g.translate(-camX, -camY);
+        // Camera: follow the hero, but never show outside the world.
+        // The view shows more world vertically because the ground is squashed.
+        double viewWorldH = getHeight() / TILT;
+        camX = (int) Math.max(0, Math.min(x + size / 2.0 - getWidth() / 2.0, WORLD_W - getWidth()));
+        camY = (int) Math.max(0, Math.min(y + size / 2.0 - viewWorldH / 2.0, WORLD_H - viewWorldH));
 
-        // Lane
-        g.setColor(new Color(194, 170, 110));
-        g.fillRect(0, LANE_Y, WORLD_W, LANE_H);
+        // ===== Ground =====
+        drawGround(g, viewWorldH);
 
-        // Grid, so you can see yourself moving
-        g.setColor(new Color(0, 0, 0, 30));
-        for (int gx = 0; gx <= WORLD_W; gx += 200) {
-            g.drawLine(gx, 0, gx, WORLD_H);
-        }
-        for (int gy = 0; gy <= WORLD_H; gy += 200) {
-            g.drawLine(0, gy, WORLD_W, gy);
-        }
+        // ===== Things standing on the ground, drawn back-to-front =====
+        ArrayList<Renderable> things = new ArrayList<>();
 
-        // Trees (only the ones on screen are drawn)
         for (int[] t : trees) {
-            if (t[0] + 40 < camX || t[0] - 40 > camX + getWidth()
-                    || t[1] + 40 < camY || t[1] - 40 > camY + getHeight()) {
-                continue;
+            int px = sx(t[0]);
+            int py = sy(t[1]);
+            if (px < -60 || px > getWidth() + 60 || py < -100 || py > getHeight() + 60) {
+                continue; // off screen
             }
-            g.setColor(new Color(90, 60, 30));
-            g.fillRect(t[0] - 4, t[1] + 10, 8, 18);
-            g.setColor(new Color(30, 100, 40));
-            g.fillOval(t[0] - 24, t[1] - 24, 48, 48);
-            g.setColor(new Color(50, 130, 55));
-            g.fillOval(t[0] - 14, t[1] - 18, 24, 24);
+            final int tx = t[0];
+            final int ty = t[1];
+            things.add(new Renderable(ty, () -> drawTree(g, tx, ty)));
         }
-
-        // World border
-        g.setColor(Color.DARK_GRAY);
-        g.drawRect(0, 0, WORLD_W, WORLD_H);
-
-        // Tower range circle
-        if (tower.isAlive()) {
-            g.setColor(new Color(255, 0, 0, 90));
-            int r = (int) towerRange;
-            g.drawOval((int) tower.getCenterX() - r, (int) tower.getCenterY() - r, r * 2, r * 2);
-        }
-
-        // Structures and minions
-        tower.draw(g);
-        base.draw(g);
         for (Enemy en : enemies) {
-            en.draw(g);
+            things.add(new Renderable(en.getCenterY(), () -> drawEnemy(g, en)));
         }
-
-        // Dash afterimages
-        if (System.currentTimeMillis() < dashEnd) {
-            g.setColor(new Color(255, 255, 255, 110));
-            g.fillOval(x - faceX * 20, y - faceY * 20, size, size);
-            g.setColor(new Color(255, 255, 255, 60));
-            g.fillOval(x - faceX * 40, y - faceY * 40, size, size);
-        }
-
-        // Hero: use the picture if there is one, otherwise draw it with code
-        if (heroImage != null) {
-            int iw = heroImage.getWidth(null);
-            int ih = heroImage.getHeight(null);
-            int drawH = 64;
-            int drawW = iw * drawH / ih;
-            int drawX = x + size / 2 - drawW / 2;
-            int drawY = y + size - drawH;
-            if (faceX < 0) {
-                // facing left: draw the picture mirrored
-                g.drawImage(heroImage, drawX + drawW, drawY, drawX, drawY + drawH,
-                            0, 0, iw, ih, null);
-            } else {
-                g.drawImage(heroImage, drawX, drawY, drawX + drawW, drawY + drawH,
-                            0, 0, iw, ih, null);
-            }
-        } else {
-            // Staff first, so the body draws on top of it
-            Graphics2D g2 = (Graphics2D) g;
-            double faceLen = Math.hypot(faceX, faceY);
-            int cx = x + size / 2;
-            int cy = y + size / 2;
-            int staffX = (int) (cx + faceX / faceLen * 34);
-            int staffY = (int) (cy + faceY / faceLen * 34);
-
-            g2.setColor(new Color(139, 90, 43));
-            g2.setStroke(new BasicStroke(5));
-            g2.drawLine(cx, cy, staffX, staffY);
-            g2.setStroke(new BasicStroke(1));
-
-            // Body
-            g.setColor(new Color(240, 180, 40));
-            g.fillOval(x, y, size, size);
-            g.setColor(Color.ORANGE);
-            g.drawOval(x, y, size, size);
-
-            // Face
-            g.setColor(new Color(255, 220, 170));
-            g.fillOval(x + 8, y + 10, 24, 22);
-            g.setColor(Color.BLACK);
-            g.fillOval(x + 14, y + 17, 4, 4);
-            g.fillOval(x + 22, y + 17, 4, 4);
-        }
-
-        // Clones (light blue with an orange outline)
+        things.add(new Renderable(tower.getCenterY(), () -> drawStructure(g, tower, false)));
+        things.add(new Renderable(base.getCenterY(), () -> drawStructure(g, base, true)));
+        things.add(new Renderable(y + size / 2.0, () -> drawHero(g, now)));
         for (Clone c : clones) {
-            g.setColor(new Color(80, 180, 255, 170));
-            g.fillOval((int) c.x - 20, (int) c.y - 20, 40, 40);
-            g.setColor(Color.ORANGE);
-            g.drawOval((int) c.x - 20, (int) c.y - 20, 40, 40);
+            things.add(new Renderable(c.y, () -> drawClone(g, c, now)));
         }
+
+        things.sort((a, b) -> Double.compare(a.sortY, b.sortY));
+        for (Renderable r : things) {
+            r.draw.run();
+        }
+
+        // ===== Effects drawn on top =====
 
         // Tower targeting line
         if (heroInTowerRange() && !gameOver) {
             g.setColor(Color.RED);
-            g.drawLine((int) tower.getCenterX(), (int) tower.getCenterY(),
-                       x + size / 2, y + size / 2);
+            g.drawLine(sx(tower.getCenterX()), sy(tower.getCenterY()) - 108,
+                       sx(x + size / 2.0), sy(y + size / 2.0) - 24);
         }
 
-        // Projectiles
+        // Projectiles float above the ground, with a shadow below
         for (Projectile b : bullets) {
+            drawShadow(g, b.x, b.y, 10);
             g.setColor(b.color);
-            g.fillOval((int) b.x - 5, (int) b.y - 5, 10, 10);
+            g.fillOval(sx(b.x) - 5, sy(b.y) - 27, 10, 10);
         }
 
         // Enemy shots (purple)
-        g.setColor(new Color(200, 80, 255));
         for (EnemyShot s : enemyShots) {
-            g.fillOval((int) s.x - 6, (int) s.y - 6, 12, 12);
+            drawShadow(g, s.x, s.y, 12);
+            g.setColor(new Color(200, 80, 255));
+            g.fillOval(sx(s.x) - 6, sy(s.y) - 24, 12, 12);
         }
 
         // Floating damage numbers
@@ -848,11 +1063,10 @@ public class GamePanel extends JPanel {
         for (FloatingText t : floatingTexts) {
             int alpha = Math.max(0, Math.min(255, t.life * 255 / 40));
             g.setColor(new Color(t.color.getRed(), t.color.getGreen(), t.color.getBlue(), alpha));
-            g.drawString(t.text, (int) t.x, (int) t.y);
+            g.drawString(t.text, sx(t.x), sy(t.y) - 30);
         }
 
-        // ===== Screen drawing (HUD stays fixed on screen) =====
-        g.translate(camX, camY);
+        // ===== HUD (fixed on screen) =====
 
         // HUD: kills, gold and hero health
         g.setFont(new Font("Arial", Font.PLAIN, 14));
@@ -870,7 +1084,6 @@ public class GamePanel extends JPanel {
         g.drawString("M: sound " + (Sound.isEnabled() ? "ON" : "OFF"), getWidth() - 110, 20);
 
         // HUD: skill cooldown bar (Q)
-        long now = System.currentTimeMillis();
         long remaining = Math.max(0, skillCooldown - (now - lastSkill));
         double ready = 1.0 - remaining / (double) skillCooldown;
         g.setColor(Color.DARK_GRAY);
@@ -920,31 +1133,31 @@ public class GamePanel extends JPanel {
         int mmH = 108;
         int mmX = getWidth() - mmW - 10;
         int mmY = 30;
-        double sx = mmW / (double) WORLD_W;
-        double sy = mmH / (double) WORLD_H;
+        double mapSx = mmW / (double) WORLD_W;
+        double mapSy = mmH / (double) WORLD_H;
 
         g.setColor(new Color(0, 0, 0, 150));
         g.fillRect(mmX, mmY, mmW, mmH);
         g.setColor(new Color(194, 170, 110));
-        g.fillRect(mmX, mmY + (int) (LANE_Y * sy), mmW, Math.max(2, (int) (LANE_H * sy)));
+        g.fillRect(mmX, mmY + (int) (LANE_Y * mapSy), mmW, Math.max(2, (int) (LANE_H * mapSy)));
         g.setColor(Color.WHITE);
         g.drawRect(mmX, mmY, mmW, mmH);
         // The rectangle showing what the camera sees
-        g.drawRect(mmX + (int) (camX * sx), mmY + (int) (camY * sy),
-                   (int) (getWidth() * sx), (int) (getHeight() * sy));
+        g.drawRect(mmX + (int) (camX * mapSx), mmY + (int) (camY * mapSy),
+                   (int) (getWidth() * mapSx), (int) (viewWorldH * mapSy));
 
         if (tower.isAlive()) {
-            drawDot(g, new Color(180, 0, 180), mmX + tower.getCenterX() * sx,
-                    mmY + tower.getCenterY() * sy, 3);
+            drawDot(g, new Color(180, 0, 180), mmX + tower.getCenterX() * mapSx,
+                    mmY + tower.getCenterY() * mapSy, 3);
         }
         if (base.isAlive()) {
-            drawDot(g, new Color(255, 120, 0), mmX + base.getCenterX() * sx,
-                    mmY + base.getCenterY() * sy, 4);
+            drawDot(g, new Color(255, 120, 0), mmX + base.getCenterX() * mapSx,
+                    mmY + base.getCenterY() * mapSy, 4);
         }
         for (Enemy en : enemies) {
-            drawDot(g, Color.RED, mmX + en.getCenterX() * sx, mmY + en.getCenterY() * sy, 2);
+            drawDot(g, Color.RED, mmX + en.getCenterX() * mapSx, mmY + en.getCenterY() * mapSy, 2);
         }
-        drawDot(g, Color.CYAN, mmX + (x + size / 2.0) * sx, mmY + (y + size / 2.0) * sy, 3);
+        drawDot(g, Color.CYAN, mmX + (x + size / 2.0) * mapSx, mmY + (y + size / 2.0) * mapSy, 3);
 
         // Shop bar at the bottom
         int shopY = getHeight() - 12;
